@@ -102,8 +102,9 @@ COVH calls.
 
 To promote a non-confidential VM to a TVM, the OS/VMM invokes the
 `sbi_covh_promote_to_tvm()`, presenting the VM's state (the CPU state, VM's
-data, page tables) to the TSM. The TSM then measures and then copies the entire
-VM's state into confidential memory. This is performed as a single operation
+data, page tables) to the TSM. The TSM then copies the VM's state into
+confidential memory and measures the copy (see <<Promoted TVMs>>). This is
+performed as a single operation
 after which the newly created TVM is in the `TVM_RUNNABLE` state.
 
 [NOTE]
@@ -520,9 +521,6 @@ note right of Host
 end note
 TSM -> TSM: Add vcpu to TVM using confidential memory
 end
-
-Host -> TSM: Set TVM entry-point and other config. register state for boot vcpu
-TSM -> TSM: Extend TVM measurements with entry point and config state
 
 Host -> TSM: Finalize TVM to be able to execute vcpus
 TSM -> TSM: Finalize TVM measurements and make TVM state "TVM_RUNNABLE"
@@ -1068,6 +1066,7 @@ vCPU. Both `entry_sepc` and `entry_arg` are included in the measurement
 of the TVM. `entry_sepc` is the guest physical address to start the boot vCPU
 from and `entry_arg` is the guest physical address of guest flattened device
 tree (FDT) and is passed as an argument to the boot vCPU in `a1` GPR.
+See <<Initial Measurement Register>>. A call that fails changes nothing.
 
 `tvm_identity_addr` points to a 64-bytes buffer containing a host-defined TVM
 identity. This piece of data can be used to bind TVMs to a host-defined identity
@@ -1155,8 +1154,9 @@ vCPU. This VM's vCPU state is reflected using NACL shared memory. The TSM
 recreates in confidential memory the reflected VM's data and the VM's page
 tables, following the page table configuration defined in HGATP.
 
-Once the TVM's image is completed, the TSM calculates the TVM measurement.
-If `tap_addr` is defined, the TSM uses this TVM measurement to authenticate and
+Once the TVM's image is completed, the TSM measures the TVM (see
+<<TVM Measurements>>). If `tap_addr` is defined, the TSM uses the TVM's runtime
+measurements to authenticate and
 authorize the TVM as part of the local attestation procedure.
 
 If successful, the TSM sets the TVM state to `TVM_RUNNABLE` and returns a unique
@@ -1293,15 +1293,11 @@ value for enum type `tsm_page_type`.
 
 This call must not be made after calling `sbi_covh_finalize_tvm()`.
 
-This operation is used to extend the initial measurement for a TVM for added
-page contents. The operation performs an `H~alg~` hash extend to the measurement
-register managed by the TSM on a 4 KiB page. The page must be added to a valid GPA
-mapping. The GPA of the page mapped is part of the measurement operation.
+The page must be added to a valid GPA mapping. The TSM extends `MR0` with the
+page descriptor of each added 4 KiB page (see <<Initial Measurement Register>>).
 
-The measurement process is a state machine that must be faithfully reproduced
-by the VMM otherwise, the attestation evidence verification by the relying party
-will fail and the TVM will not be considered trustworthy by the relying party.
 The caller must add pages to a TVM in ascending guest physical order.
+A call that fails adds no page.
 
 The possible error codes returned in `sbiret.error` are shown below.
 
@@ -2581,19 +2577,6 @@ created with `sbi_covh_add_tvm_memory_region()`. This call must not be made
 after calling
 `sbi_covh_finalize_tvm()`.
 
-This operation is used to extend the initial measurement for a TVM for added
-page contents.
-The operation performs an `H~alg~` hash extend to the measurement register managed
-by the TSM on the whole page. The GPA at which the page is mapped is also part
-of the
-measurement operation. The measurement process is a state machine, which means
-that the order
-in which measured pages are added to the TVM also affects the attestation
-evidence. The VMM must
-faithfully reproduce the state machine for the measurement process otherwise
-the attestation
-evidence verification by the relying party will fail and the TVM will not be
-considered trustworthy.
 The caller must add pages to a TVM in ascending guest physical order.
 
 | <<sbi_covh_add_tvm_zero_pages, sbi_covh_add_tvm_zero_pages>> | Add a
