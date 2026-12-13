@@ -192,11 +192,7 @@ In this section, we describe the high level model of remote attestation for CoVE
 ==== Model
 
 The CoVE attestation model follows the IETF RATS <<RATS>> Remote Attestation
-architecture. CoVE implementations perform the RATS Attester role, and each CoVE
-TCB component participates to the generation of a layered Attestation Evidence
-composed of TCB specific Claims. Moreover, the generated CoVE Evidence freshness
-is established through the inclusion on a cryptographic nonce in the TVM Claims
-Set. This is enforced by the `sbi_covg_get_evidence` intrinsic signature.
+architecture. CoVE implementations perform the RATS Attester role.
 
 In Remote Attestation, the Attester produces information about itself
 (Evidence) to enable a remote peer (the Relying Party) to decide whether to
@@ -212,422 +208,125 @@ image::rats-arch.svg[]
 
 ==== Layered Evidence
 
-The CoVE Attestation Evidence is a collection of Claims representing the
-overall workload TCB and state, which includes those of the platform, TSM
-and TVM. It uses the DICE<<DICE>> layered attestation model where each TCB layer
-collects Claims about the layers it loads, acting as the Attesting Environment
-for them. As the root TCB layer, the hardware RoT is the initial CoVE Attesting
-Environment and its own Claims are asserted by an Endorser.
+CoVE Evidence is layered (see <<TCB Elements>>):
 
-In the DICE model, each TCB layer computes the Compound Device Identifier (CDI)
-for the layer it loads. CDIs are secrets that must not leave the CoVE TCB. The
-root TCB layer, i.e. the hardware RoT, is factory provisioned with a Unique
-Device Secret (UDS) that serves as the original secret from which all other CDIs
-are directly or indirectly derived. As such, the TVM CDI is rooted into the
-provisioned and platform manufacturer endorsed UDS.
-The CDI for the current TCB layer is a cryptographic derivation of a combination
-of the Attesting Environment CDI (i.e. the loading TCB layer) and the current
-TCB layer measurements:
+1. The platform layers (the hardware RoT and the firmware that boots after it)
+   and the TSM above them, its U-mode components included. The platform layers
+   report themselves and the TSM in their own formats (see <<tsm_certificate>>).
+2. The TVM: the TSM reports it in a TVM token, which CoVE specifies, whenever
+   the TVM asks for Evidence (see <<Evidence Structure>>).
 
-:stem: asciimath
-[.center]
-[stem]
-++++
-CDI_{0} = KDF(UDS_{Len},\ UDS\ ||\ H_{alg}(Meas(TCB_{0})))
-++++
-:stem: asciimath
-[.center]
-[stem]
-++++
-CDI_{N} = KDF(CDI_{Len},\ CDI_{N-1}\ ||\ H_{alg}(Meas(TCB_{N})))
-++++
+CoVE's desired properties for the platform layers and the TSM are:
 
-Asymmetric key pairs can be derived from a CDI in order to generate the
-attestation key for a DICE layer. This key can then be used to attest of the
-next TCB layer.
+* a Verifier sees each element that has been in the TVM's TCB since the
+  platform's last reset (e.g., each boot stage, the firmware of the RoT and of
+  each SoC subsystem that can access confidential memory, and the TSM-driver),
+  with every input that the element has relied on since then (e.g., its code,
+  its configuration and the debug state);
+* each element that boots after the RoT is measured before it runs and reported
+  by a layer below it;
+* each certified key can be used only by what its chain reports;
+* a change in the platform layers or the TSM that weakens a guarantee of a
+  TVM, e.g., enabling debug or going to a lower security version, takes effect
+  only after that TVM ends and its memory is cleared.
 
-:stem: asciimath
-[.center]
-[stem]
-++++
-(UDS\_PrivKey,\ UDS\_PubKey) = AsymKDF(UDS)
-++++
-:stem: asciimath
-[.center]
-[stem]
-++++
-(CDI\_PrivKey_{N},\ CDI\_PubKey_{N}) = AsymKDF(CDI_{N})
-++++
+The Endorsement of the platform describes the platform layers. A Verifier
+decides whether it trusts the platform: e.g., it does not trust one whose
+Evidence omits the debug state.
 
-A fixed length TCB layer identifier called `CDI_ID` can be derived from its
-attestation key:
+==== Evidence Structure
 
-:stem: asciimath
-[.center]
-[stem]
-++++
-UDS\_ID = KeyDerivationFunction(ID_{Len}, UDS\_PubKey)
-++++
-:stem: asciimath
-[.center]
-[stem]
-++++
-CDI\_ID_{N} = KeyDerivationFunction(ID_{Len}, CDI\_PubKey_{N})
-++++
+`sbi_covg_get_evidence()` writes the *CoVE Evidence collection*, a CMW
+collection<<CMW>> in CBOR<<CBOR>> with these members (the figures use
+CDDL<<CDDL>>):
 
-When loading the next TCB layer, the attesting layer provides it with both its
-CDI and its attestation certificate.
-
-As the first step in the CoVE DICE chain, the hardware RoT is responsible for:
-
-1. Generating the Platform CDIs. This is the output of a KDF that takes the UDS
-and a combination of an extended cryptographic hash of all the Platform TCB
-software components.
-2. Generating the Platform attestation certificate. This is a nested EAT which
-Claims are described in <<Platform Token>>, and include all the Platform CDI
-inputs. It is signed by the RoT attestation key, which is derived from the UDS
-itself.
-3. Passing both the Platform CDI and certificate to the TSM-driver
-
-The next step in the DICE chain is the TSM-driver. It is responsible for
-generating the TSM CDI and attestation certificate and follow similar steps as
-the above described ones to do so. The generated TSM attestation certificate is
-composed of both the hardware RoT generated Platform Token and the TSM-driver
-created TSM Token (See <<TSM Token>>). It is signed by the Platform CDI-derived
-attestation key.
-
-As the following step in the DICE chain, the TSM generates and provisions any TVM
-it creates with its CDI. TVM CDIs are derived from the TSM CDI and the TVM
-specific measurements. However, unlike the RoT and the TSM-driver, the TSM does
-not pass attestation certificates to its TVMs. For evidence freshness
-establishment reasons, TVMs asynchronously request their attestation
-certificates from the TSM, in the form of a TSM-signed Attestation Evidence.
-
-TVMs are the CoVE DICE chain leaves and they can obtain an Attestation Evidence
-from the TSM by calling the CoVE guest-ABI `sbi_covg_get_evidence()` FID. The
-TVM provides a challenge value to the TSM through this call, and that value must
-be included in the generated Evidence. This value allows relying parties to
-establish the Attestation Evidence freshness.
-
-The CoVE Evidence is composed of separated but cryptographically bound
-attestation tokens for each of the above-describe TCB layers (Platform, TSM and
-TVM). As described above, each TCB layer uses its DICE-derived attestation key
-to signs the next layer, creating a HW RoT-rooted signature chain.
-A Relying Party can then verify and authenticate the Evidence with platform
-owner or manufacturer provided Endorsements, like e.g. a Trust Anchor.
-
-The TCB extension and evidence collection for a TVM attestation is shown
-below:
+* `"tvm"`: the TVM token (see <<TVM Token>>), as a CMW record of the CoAP
+  Content-Format<<COAP_CF>> 263, `application/eat+cwt`.
+* `"tsm"`: the TSM certificate chain (see <<tsm_certificate>>).
 
 [caption="Figure {counter:image}: ", reftext="Figure {image}"]
-[title= "Layered Attestation architecture for TVMs"]
-image::layered_attestation.svg[]
-
-It is expected that an implementation will provide implementation-specific
-intrinsics to record measurements of the TSM into the firmware RoT for
-measurement to support the CoVE layered RTMs attestation of CoVE workloads.
-
-==== Evidence Format
-
-The CoVE Attestation Evidence uses the IETF Entity Attestation Token (<<EAT>>),
-formatted as an untagged, unprotected Concise Binary Object Representation
-(<<CBOR>>) Web Token (<<CWT>>, <<UCCS>>). A CoVE EAT profile is proposed to narrow the
-EAT specification for the CoVE use case to enable interoperability.
-
-The UCCS (Unprotected CWT Claims Set) is composed of one EAT submodule Claims-Set
-map where the map values are attestation tokens for the TVM, TSM and Platform Claims.
-
-The TVM EAT is a CWT tagged CBOR formatted token, wrapped with a
-COSE_Sign1 <<COSE>> envelope. It is signed by the TSM attestation key and must
-contain a TVM provided challenge, e.g. a Relying Party provided nonce for
-establishing Evidence freshness.
-
-The TSM EAT is a CWT tagged CBOR formatted token, wrapped with a
-COSE_Sign1 <<COSE>> envelope. It is signed by the Platform attestation key and
-must include the DICE derived public key for the TSM.
-
-The Platform EAT is a CWT tagged CBOR formatted token, wrapped with a
-COSE_Sign1 <<COSE>> envelope. It is signed by the RoT attestation key and must
-include the DICE derived public key for the Platform.
-
-The CoVE layered Evidence structure is represented by the above described
-composition of cryptographically chained EAT tokens. The Verifier can then attest
-a CoVE workload trustworthiness by independently inspecting each token,
-while being able to verify that the TCB represented by one token was used to
-generate the next one.
-
-[caption="Figure {counter:image}: ", reftext="Figure {image}"]
-[title= "CoVE Attestation Evidence Format", pdfwidth=65%]
-image::attestation_token.svg[]
-
-The CoVE Attestation Evidence is defined by the following Concise Data
-Definition Language (CDDL):
-
-[caption="Figure {counter:image}: ", reftext="Figure {image}"]
-[title= "CoVE Attestation Evidence CDDL"]
+[title= "CoVE Evidence Collection"]
 [source,cddl]
 ----
-submodule-label = 266 ; EAT Submodule
-
-protected-cove-token-header-map = {
-  alg => int    ; See https://www.iana.org/assignments/cose/cose.xhtml
-  ? kid => bstr ; Optional, only needed for the platform token
+riscv-cove-evidence = {
+   "__cmwc_t" => "tag:riscv.org,2026:cove-evidence"
+   "tvm" => riscv-cove-tvm-token-record
+   "tsm" => riscv-cove-tsm-chain
+   * tstr => any                 ; Members not defined here, each a CMW
 }
 
-unprotected-cove-token-header-map = {
-  * int / tstr => any
-}
-
-signed-cove-token = #6.18(COSE-Sign1-cove-token)
-COSE-Sign1-cove-token = [
-  protected: bstr .cbor protected-cove-token-header-map
-  unprotected: unprotected-cove-token-header-map
-  payload: bstr .cbor platform-token / tsm-token / tvm-token
-  signature: bstr
+riscv-cove-tvm-token-record = [
+   type: 263                     ; application/eat+cwt
+   value: bstr .cbor riscv-cove-tvm-token
 ]
 
-; One EAT Submodule
-; Each token is a nested, signed CWT
-riscv-cove-token = {
-   submodule-label => {
-      "platform" => signed-cove-token
-      "tsm" => signed-cove-token
-      "tvm" => signed-cove-token
-   }
-}
-----
-
-===== Platform Token
-
-The Platform Token is a nested EAT token in the Evidence and contains a map of
-Claims. The map is wrapped in a `COSE_Sign1` envelope and composed of the
-following claims:
-
-[caption="Figure {counter:image}: ", reftext="Figure {image}"]
-[title= "Platform Claims Map"]
-[source,cddl]
-----
-platform-token = #6.61(platform-token-map)
-
-platform-token-map = {
-   riscv-cove-eat-profile ; EAT Profile
-   platform-public-key      ; Platform public key
-   platform-manufacturer-id ; Platform manufacturer identifier
-   platform-state           ; Platform operational state
-   platform-sw-components   ; Platform SW components
-}
-----
-
-All above described Claims must be present in the Platform Token.
-
-====== EAT Profile Claim
-
-The platform EAT profile claim describes the EAT profile that the CoVE
-platform implements. The profile should include a description of all three
-tokens (platform, TSM and TVM) as they are bound together.
-
-[caption="Figure {counter:image}: ", reftext="Figure {image}"]
-[title= "EAT Profile Claim"]
-[source,cddl]
-----
-riscv-cove-eat-profile-label = 265 ; EAT profile
-riscv-cove-eat-profile-doc = "https://riscv.org/TBD"
-
-riscv-cove-eat-profile = (
-   riscv-cove-eat-profile-label => riscv-cove-eat-profile-doc
-)
-----
-
-====== Platform Public Key Claim
-
-The platform public key claim identifies the platform public key that signs the
-TSM token. The value of the claim is a COSE_Key <<COSE>> structure encoded as a
-CBOR bytes string.
-
-[caption="Figure {counter:image}: ", reftext="Figure {image}"]
-[title= "Platform Public Key Claim"]
-[source,cddl]
-----
-platform-public-key-label = TBD
-riscv-cove-public-key-type = bytes .cbor COSE_Key
-
-platform-public-key = (
-   platform-public-key-label => riscv-cove-public-key-type
-)
-----
-
-====== Platform Manufacturer Identifier Claim
-
-The platform manufacturer identifier claim uniquely identifies the manufacturer
-for the CoVE implementation providing the Attestation Evidence.
-Verification services can use the value of this claim to obtain the manufacturer
-provided Endorsements for the platform implementation.
-
-[caption="Figure {counter:image}: ", reftext="Figure {image}"]
-[title= "Platform Manufacturer Identifier Claim"]
-[source,cddl]
-----
-platform-manufacturer-id-label = TBD
-platform-manufacturer-id-type = bytes .size 64
-
-platform-manufacturer-id = (
-   platform-manufacturer-id-label => platform-manufacturer-id-type
-)
-----
-
-====== Platform State Claim
-
-The platform state claim describes the operational state of the platform.
-The values for this claim can be:
-
-* `NotConfigured` - The platform requires additional information to operate
-* `Secured` - This is the default state under regular operation conditions
-* `Debug` - The platform can be debugged
-* `Recovery` - The platform is recovering from a failure
-
-[caption="Figure {counter:image}: ", reftext="Figure {image}"]
-[title= "Platform State Claim"]
-[source,cddl]
-----
-platform-state-label = TBD
-platform-state-not-configured = 1
-platform-state-secured = 2
-platform-state-debug = 3
-platform-state-recovery = 4
-platform-state-type =
-                    platform-state-not-configured /
-                    platform-state-secured /
-                    platform-state-debug /
-                    platform-state-recovery
-
-platform-state = (
-   platform-state-label => platform-state-type
-)
-----
-
-====== Platform Software Components Claim
-
-The platform software components claim lists all software and firmware
-components that compose the CoVE platform TCB.
-
-Each component in the Claim is a map of the following values:
-
-* *Component type*: This is a human-readable string that represents the measured
-component.
-* *Component measurement*: This is the hash value of the component as it was
-loaded in memory.
-* *Component SVN*: This is the component Secure Version Number. The semantics of
-that value is defined by the component creator or vendor. The SVN can be
-generated from multiple SVNs.
-* *Component manifest*: This is the hash value of the component manifest that
-was used when loading and verifying the associated component. This field is
-_optional_. The format of the manifest for the component is out of scope of this
-specification.
-* *Component signer*: This is the hash value of a signing authority for the
-component.
-* *Hash algorithm identifier*: This describes which algorithm was used to
-generate the component measurement. It is recommended to use one of the IANA
-defined <<HashAlgorithmNames>>.
-
-[caption="Figure {counter:image}: ", reftext="Figure {image}"]
-[title= "Platform Software Components Claim"]
-[source,cddl]
-----
-platform-sw-components-label = TBD
-riscv-cove-sw-component = {
-   1 => text                 ; Component type
-   2 => riscv-cove-hash-type ; Component measurement value
-   3 => text                 ; Component Secure Version Number (SVN)
- ? 4 => riscv-cove-hash-type ; Component manifest hash
-   5 => riscv-cove-hash-type ; Component signer public key hash value
-   6 => text                 ; Hash algorithm identifier
+riscv-cove-tsm-chain = {
+   0 => riscv-cove-record        ; Holds the TSM key certificate
+   * uint => riscv-cove-record
 }
 
-platform-sw-components = (
-   platform-sw-components-label => [ + riscv-cove-sw-component ]
-)
-----
-
-===== TSM Token
-
-The TSM Token is a nested EAT token in the Evidence and contains a map of
-Claims. The map is wrapped in a `COSE_Sign1` envelope and composed of the
-following claims:
-
-[caption="Figure {counter:image}: ", reftext="Figure {image}"]
-[title= "TSM Claims Map"]
-[source,cddl]
-----
-tsm-token = #6.61(tsm-token-map)
-
-tsm-token-map = {
-   tsm-public-key    ; TSM public key
-   tsm-sw-components ; TSM SW components
-}
-----
-
-All above described Claims must be present in the TSM Token.
-
-====== TSM Public Key Claim
-
-The TSM public key claim identifies the platform public key that signs the
-TVM token. The value of the claim is a COSE_Key <<COSE>> structure encoded as a
-CBOR bytes string.
-
-[caption="Figure {counter:image}: ", reftext="Figure {image}"]
-[title= "TSM Public Key Claim"]
-[source,cddl]
-----
-tsm-public-key-label = TBD
-
-tsm-public-key = (
-   tsm-public-key-label => riscv-cove-public-key-type
-)
-----
-
-====== TSM Software Components Claim
-
-The TSM software components claim lists all software components that compose the
-CoVE TSM TCB.
-
-The TSM software components that influence the TSM TCB are the TSM-Driver and
-the TSM.
-
-[caption="Figure {counter:image}: ", reftext="Figure {image}"]
-[title= "TSM Software Components Claim"]
-[source,cddl]
-----
-tsm-sw-components-label = TBD
-
-tsm-sw-components-type = [
-   tsm-driver
-   tsm
+riscv-cove-record = [
+   type: uint .size 2            ; CoAP Content-Format
+   value: bstr
 ]
-
-tsm-driver = (riscv-cove-sw-component)
-tsm = (riscv-cove-sw-component)
-
-tsm-sw-components = (
-   tsm-sw-components-label => tsm-sw-components-type
-)
 ----
+
+[[tsm_certificate]]
+===== TSM Certificate Chain
+
+The *TSM certificate chain* is a CMW collection whose members 0 to n hold, in
+order, the certificate path of the TSM attestation key, which signs TVM tokens.
+The path starts with the *TSM key certificate*, which certifies that key.
+Each later certificate certifies the key that signed its predecessor. The path
+ends in member n with the first certificate signed by the root key of the
+platform layers. A member holds one certificate or, in a format that orders them
+(e.g., a PKIX path, which stores the root end first), consecutive certificates
+of the path. Member n may also hold what its record carries beyond the path
+(e.g., the root's certificate or public key), and any members after n hold other
+records, e.g., an Endorser's certificate of the root key. The type of each
+member is the CoAP Content-Format<<COAP_CF>> of its format, which the
+Endorsement of the platform names, e.g., 287 (`application/pkix-cert`) for a DER
+X.509 certificate or 61 (`application/cwt`<<CWT>>) for a CWT certificate.
+
+The TSM gets the chain in the platform's form, and holds the TSM attestation
+key or has the platform sign with it. The TSM has the desired properties (see
+<<Layered Evidence>>), so it does not use a key certified by a chain whose
+report no longer holds.
 
 ===== TVM Token
 
-The TVM Token is a nested EAT token in the Evidence and contains a map of
-Claims. The map is wrapped in a `COSE_Sign1` envelope and composed of the
-following claims:
+The TVM token is an EAT<<EAT>>, a COSE_Sign1<<COSE>> CWT<<CWT>>, signed with
+the TSM attestation key. Its claims set holds the TVM claims (see
+<<TVM Claims>>), and its protected header holds `alg`.
+
+[caption="Figure {counter:image}: ", reftext="Figure {image}"]
+[title= "TVM Token"]
+[source,cddl]
+----
+riscv-cove-tvm-token = #6.18(COSE-Sign1-cove-tvm-token)
+
+COSE-Sign1-cove-tvm-token = [
+  protected: bstr .cbor riscv-cove-tvm-token-protected
+  unprotected: { * (int / tstr) => any }
+  payload: bstr .cbor riscv-cove-tvm-claims
+  signature: bstr
+]
+
+riscv-cove-tvm-token-protected = {
+  &(alg: 1) => int               ; of the TSM attestation key
+  * (int / tstr) => any          ; Header parameters not defined here
+}
+----
+
+===== TVM Claims
 
 [caption="Figure {counter:image}: ", reftext="Figure {image}"]
 [title= "TVM Claims Map"]
 [source,cddl]
 ----
-tvm-token = #6.61(tvm-token-map)
-
-tvm-token-map = {
-   tvm-challenge            ; A TVM guest provided challenge
+riscv-cove-tvm-claims = {
+   tvm-report-data          ; Report data of the TVM
  ? tvm-identity             ; TVM identity
-   tvm-public-key           ; TVM public key
    tvm-measurements         ; MR0 to MR18 and their hash algorithm
 }
 ----
@@ -635,23 +334,25 @@ tvm-token-map = {
 The TVM Identity Claim is optional, all other
 above described Claims must be present in the TVM Token.
 
-====== TVM Challenge Claim
+====== TVM Report Data Claim
 
-The TVM challenge claim is a `sbi_covg_get_evidence()` caller provided value.
-The semantics of this Claim is TVM implementation specific, but it is generally
-used for demonstrating Evidence freshness to a Relying Party.
+The `eat_nonce` claim holds the 64 bytes of report data that the TVM passed to
+`sbi_covg_get_evidence()`. The TVM binds into them what its relying party
+needs, e.g., the Verifier's nonce, or the hash of a public key of the TVM.
 
 [caption="Figure {counter:image}: ", reftext="Figure {image}"]
-[title= "TVM Challenge Claim"]
+[title= "TVM Report Data Claim"]
 [source,cddl]
 ----
-tvm-challenge-label = 10 ; EAT nonce
-tvm-challenge-type = bytes .size 64
-
-tvm-challenge = (
-   tvm-challenge-label => tvm-challenge-type
+tvm-report-data = (
+   nonce-label => bytes .size 64
 )
+
+nonce-label = 10                 ; eat_nonce, RFC 9711
 ----
+
+NOTE: The TVM token has no instance identifier. A relying party distinguishes
+TVMs with equal claims by a key that each TVM binds into its report data.
 
 ====== TVM Identity Claim
 
@@ -679,27 +380,6 @@ tvm-identity = (
 )
 ----
 
-====== TVM Public Key Claim
-
-The TVM public key claim value is a a `sbi_covg_get_evidence()` caller provided
-value. In other words, the TVM guest provides its own, generally ephemeral
-public key to the TSM to be included into the Evidence. A Relying Party will
-use that public key to encrypt secrets that are released to the trusted TVM.
-
-The value of the TVM public key claim is a COSE_Key <<COSE>> structure encoded
-as a CBOR bytes string.
-
-[caption="Figure {counter:image}: ", reftext="Figure {image}"]
-[title= "TVM Public Key Claim"]
-[source,cddl]
-----
-tvm-public-key-label = TBD
-
-tvm-public-key = (
-   tvm-public-key-label => riscv-cove-public-key-type
-)
-----
-
 ====== Measurement Register Claims
 
 The initial measurement claim holds `MR0`; the runtime measurements claim holds
@@ -721,156 +401,4 @@ tvm-mrs<alg, len> = (
 riscv-cove-tvm-initial-msmt-label = TBD
 riscv-cove-tvm-runtime-msmts-label = TBD
 riscv-cove-hash-alg-label = TBD
-----
-
-==== Evidence Generation
-
-TVM guest Attesters can request from the TSM to generate an Evidence that attest
-to their own layered TCB layers, by calling into the COVG-ABI
-`sbi_covg_get_evidence()` FID.
-
-The `sbi_covg_get_evidence()` returns an attestation certificate that includes
-the UCCS EAT formatted CoVE Attestation Evidence described in the previous
-sections of this document.
-
-The attestation key and certificate generation for the TVM may be performed
-by the TSM directly or with a U-mode TSM component, to allow for the
-interruptibility models discussed in the TSM operation section of this document.
-
-The CoVE attestation certificate can either be X.509<<X509>> or CBOR
-formatted, depending on the `format` argument passed by the Attester to
-`sbi_covg_get_evidence()`. CoVE implementations must support at least one
-certificate format, and describe all supported formats through the
-`AttestationCapabilities` structure returned by the `sbi_covg_get_attcaps()`
-SBI call.
-
-The CoVE attestation certificate issuer is the TSM and is represented by the
-TSM `CDI_ID` lowercase hexadecimal encoded string.
-
-The CoVE attestation certificate subject is the TVM and is represented by the
-TVM `CDI_ID` lowercase hexadecimal encoded string.
-
-[caption="Figure {counter:image}: ", reftext="Figure {image}"]
-[title= "CoVE Attestation Evidence Certificate",scalewidth=75%]
-image::attestation_certificate.svg[]
-
-===== CBOR Attestation Certificate
-
-CBOR formatted CoVE Attestation certificates are COSE_Sign1 protected CWTs,
-signed with the TSM attestation key. The algorithm used to sign the certificate
-is described by the COSE_Sign1 envelope. It is recommended to use an EdDSA
-scheme with SHA-512, e.g. Ed25519.
-
-[NOTE]
-====
-The COSE_Sign structure might include signatures generated with both the
-Edwards-curve Digital Signature Algorithm (EdDSA) <<RFC8032>> and the Elliptic
-Curve Digital Signature Algorithm (ECDSA) <<DSS>>. This allows recipients to
-verify the signature associated with one algorithm or the other. More detailed
-information on multiple signature evaluations can be found in IETF RFC 5752
-<<RFC5752>>.
-====
-
-The CBOR certificate COSE_Sign1 payload is a CWT which claim set is composed of
-the CoVE evidence token and 2 additional claims:
-
-* *Issuer* is the certificate issuer representation, i.e. the TSM `CDI_ID`.
-* *Subject* is the certificate subject representation, i.e. the TVM `CDI_ID`.
-
-[caption="Figure {counter:image}: ", reftext="Figure {image}"]
-[title= "CoVE CBOR Attestation Certificate"]
-[source,cddl]
-----
-; COSE_Sign1 wrapped certificate payload
-riscv-cove-certificate = #6.18(riscv-cove-certificate-payload)
-
-; The payload is a CWT
-riscv-cove-certificate-payload = #6.61(riscv-cove-claims)
-
-issuer-label = 1 ; CWT iss
-subject-label = 2 ; CWT sub
-evidence-label = TBD
-
-riscv-cove-claims = (
-   issuer-label => text                 ; Certificate issuer
-   subject-label => text                ; Certificate subject
-   evidence-label => riscv-cove-token ; Evidence token
-)
-----
-
-===== X.509 Attestation Certificate
-
-X.509 formatted CoVE Attestation certificates are leaf certificates that
-follow the DICE<<DICE>> X.509 certificate extension format. They are signed by
-the TSM attestation key and contain a DICE defined custom extension for carrying
-the attestation evidence as an unprotected CWT Claim Set<<UCCS>>.
-
-The X.509 custom extension value is generated by wrapping the CoVE attestation
-evidence into a tagged UCCS.
-
-The TSM generated certificate fields, standard and custom extensions, along with
-the UCCS formatted evidence are described below:
-
-.COVE X.509 Attestation Certificate Fields
-[options=header]
-|===
-| *Field*              | *Description*
-| signatureAlgorithm   | `id-ecdsa-with-SHA512`<<X509_DSA>> is recommended.
-                         Other signature algorithms may be used.
-
-| signatureValue       | 64 bytes ECDSA signature, using the TSM `CDI_PriKey` as
-                         the signing key
-
-| version              | v3
-| serialNumber         | The TSM `CDI_ID` in ASN.1 INTEGER form
-| signature            | `id-ecdsa-with-SHA512`<<X509_DSA>> is recommended.
-                         Other signature algorithms may be used.
-
-| issuer               | The TSM `CDI_ID`
-| validity             | The validity values are populated as follows:
-                         `notBefore` can be any time known to be in the past,
-                         and `notAfter` is set to the standard value used to
-                         indicate no well-known expiry date, “99991231235959Z”
-                         per RFC 5280.
-
-| subject              | The TVM `CDI_ID`
-| subjectPublicKeyInfo | When using EcDSA, per RFC 5480 (id-ecPublicKey)
-| issuerUniqueID       | Not used
-| subjectUniqueID      | Not used
-| extensions           | Standard extensions are included as well as a custom
-                         TCG DICE extension which holds the CoVE attestation
-                         evidence. Both are described below.
-|===
-
-.COVE X.509 Attestation Certificate Standard Extensions
-[options=header]
-|===
-| *Extension*            | *Critical*   | *Description*
-| authorityKeyIdentifier | non-critical | Contains only keyIdentifier set
-                                          to UDS_ID or previous CDI_ID
-
-| subjectKeyIdentifier   | non-critical | Set to CDI_ID
-| keyUsage               | critical     | Contains only `keyCertSign`.
-                                          Other CDI certificates may be
-                                          generated for other purposes for the
-                                          TVM.
-
-| basicConstraints       | critical     | The `cA` field is set to TRUE.
-                                          The `pathLenConstraint` is set to 0.
-|===
-
-.COVE X.509 Attestation Certificate Custom Extension Fields
-[options=header]
-|===
-| *Field*    | *Value*
-| extnID     | OID from <<DICE>> for `UccsEvidence`
-| critical   | TRUE
-| extnValue  | The CoVE UCCS X.509 extension (See CDDL below)
-|===
-
-[caption="Figure {counter:image}: ", reftext="Figure {image}"]
-[title= "CoVE UCCS X.509 extension"]
-[source,cddl]
-----
-riscv-cove-x509-ext = #6.601(riscv-cove-token) ; Unprotected CBOR Web Token
 ----
