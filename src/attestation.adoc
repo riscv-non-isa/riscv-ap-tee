@@ -87,93 +87,45 @@ The TCB elements for each of them is summarized in the following table:
 
 ==== TVM Measurements
 
-At a high level, a TVM measurement is separated into a set of initial
-measurements and a runtime one.
+The TSM measures a TVM into the measurement registers: the initial measurement
+register `MR0` and the runtime measurement registers `MR1` to `MR18`. The TSM
+computes them with its hash algorithm, `H~alg~`, whose digests are `L` bytes
+long (see <<Hash Algorithm>>). Each register starts as `L` zero bytes when the
+TSM creates the TVM. It changes only by an extend, `MR = H~alg~(MR || data)`.
 
-===== Initial Measurements
+===== Hash Algorithm
 
-TVM initial measurements are generated from the CoVE workload TCB elements
-involved in the TVM construction. Any TCB element that directly or indirectly
-supports a TVM must be measured into the TVM initial measurement registers. Once
-a TVM is finalized, i.e., after the `sbi_covh_finalize_tvm()` TH-ABI is
-called, the TVM initial measurements must no longer be extended.
+The TSM's hash algorithm, `H~alg~`, is one of the following.
+`sbi_covg_get_attcaps()` reports it in `hash_algorithm`. The TVM token names it
+by its Named Information Hash Algorithm Registry<<NI_HASH>> identifier.
 
-Each TVM's initial measurements are stored in dedicated measurement registers
-and a CoVE implementation must provide at least 1 and at most 8 of them. The
-initial measurement registers cover platform, TSM & TVM specific TCB element
-measurements.
-
-Since they hold TCB elements measurements bound to the platform lifetime, the
-platform/TSM measurement registers may be stored in the hardware Root of Trust
-for Measurement (RTM). The TVM measurements must be maintained in TSM
-confidential memory with TVM bound life cycle, effectively making the TSM an
-extended RTM for the TVM.
-
-The initial TCB measurement mechanism and storage layout is implementation
-specific. One such possible layout, based on a 6 initial measurement registers
-CoVE implementation may look like the following table:
-
-.Initial Measurements Layout Example (6 registers)
-[cols="^1,^3,^5,^1", options="header"]
+.CoVE Hash Algorithms
+[cols="1,1,1,1", width=80%, align="center", options="header"]
 |===
-|Register |Usage |TCB Elements |Storage
-.4+.^| 0
-.4+.^| Platform Firmware
-    <| RoT Firmware
-.4+.^| RoT
-    <| All SoC Subsystems Firmwares
-    <| All Regular M-mode Firmwares
-    <| TSM-Driver
-
-
-     | 1
-     | Platform Configuration
-    <| All Firmware Manifests
-     | RoT
-
-     | 2
-     | TSM Software
-    <| TSM Binary
-     | RoT
-
-     | 3
-     | TSM Configuration
-    <| TSM Manifest
-     | RoT
-
-     | 4
-     | TVM Code and Static Data
-    <| TVM Measured Pages
-     | TSM
-
-     | 5
-     | TVM Configuration
-    <| TVM Entry Point, Initial Arguments, and the vCPU state
-     | TSM
+| `hash_algorithm` | Named Information | `H~alg~`            | `L`
+| `Sha_384`        | 7                 | SHA-384<<FIPS180>>  | 48
+| `Sha_512`        | 8                 | SHA-512<<FIPS180>>  | 64
+| `Sha3_384`       | 11                | SHA3-384<<FIPS202>> | 48
+| `Sha3_512`       | 12                | SHA3-512<<FIPS202>> | 64
 |===
 
-===== Runtime Measurements
+===== Initial Measurement Register
 
-After the TVM is finalized, initial measurements are immutable and can no longer
-be modified. However, a TVM guest may want to measure some of its software
-components (Guest firmware, kernel OS, additional configuration parameters, etc)
-while it is booting or running.
+`MR0` measures the TVM's initial pages and the boot vCPU's entry state (see
+`sbi_covh_add_tvm_measured_pages()`, `sbi_covh_finalize_tvm()` and
+`sbi_covh_promote_to_tvm()`). Once `sbi_covh_finalize_tvm()` or
+`sbi_covh_promote_to_tvm()` completes, `MR0` no longer changes.
 
-The TSM optionally provides an interface for TVM guests to extend their
-measurement into runtime measurement registers. When supporting that feature,
-the TSM must store runtime measurements separately from the TVM initial ones.
-The TSM can use up to 18 runtime measurement registers for that purpose.
+===== Runtime Measurement Registers
 
-The TVM measurement extension interface is exposed through the optional COVG-ABI
-`sbi_covg_extend_measurement()` FID.
+The TVM extends `MR1` to `MR18` with `L`-byte digests through
+`sbi_covg_extend_measurement()` and reads any register with
+`sbi_covg_read_measurement()`. Every TSM implements both functions and
+`sbi_covg_get_attcaps()`.
 
-[NOTE]
-====
-If an implementation uses UEFI firmware to initialize the CoVE TVM guest
-environment, then refer to UEFI specification <<UEFI>> Ch.38 on confidential
-computing for UEFI ABI related to runtime measurement extension and
-event log creation.
-====
+In the UEFI<<UEFI>> CC measurement protocol and CC event log of CC type 3
+(RISC-V AP-TEE), the CC indices 0 to 16 and 23 name `MR1` to `MR18`, in that
+order; `MR0` has no CC index.
 
 === Attestation
 
@@ -624,12 +576,11 @@ tvm-token-map = {
    tvm-challenge            ; A TVM guest provided challenge
  ? tvm-identity             ; TVM identity
    tvm-public-key           ; TVM public key
-   tvm-initial-measurements ; TVM initial measurements
- ? tvm-runtime-measurements ; TVM runtime measurements
+   tvm-measurements         ; MR0 to MR18 and their hash algorithm
 }
 ----
 
-The TVM Identity and the TVM runtime measurements Claims are optional, all other
+The TVM Identity Claim is optional, all other
 above described Claims must be present in the TVM Token.
 
 ====== TVM Challenge Claim
@@ -697,55 +648,27 @@ tvm-public-key = (
 )
 ----
 
-====== TVM Initial Measurements Claim
+====== Measurement Register Claims
 
-The TVM initial measurements claim value is the list of all initial measurements
-for the TVM. The list must contain at most 8 entries.
-
-Each measurement in the list is a map of the following values:
-
-* *Measurement register index*: This describes the measurement register index
-used by the TSM to store the measurement value. This can be mapped to well known
-measurement register indexes like e.g. the TCG<<TCG_Client>> defined ones.
-* *Measurement value*: This is the measurement value.
-* *Hash algorithm identifier*: This describes which algorithm was used to
-generate the component measurement. It is recommended to use one of the IANA
-registered hash algorithm name<<Hash_Algorithm_Names>>.
+The initial measurement claim holds `MR0`; the runtime measurements claim holds
+`MR1` to `MR18`, in that order (see <<TVM Measurements>>).
 
 [caption="Figure {counter:image}: ", reftext="Figure {image}"]
-[title= "TVM Initial Measurements Claim"]
+[title= "Measurement Register Claims"]
 [source,cddl]
 ----
-tvm-initial-measurements-label = TBD
-riscv-cove-measurement = {
-   1 => uint                   ; Measurement register index
-   2 => riscv-cove-hash-type ; Measurement value
-   3 => text                   ; Hash algorithm identifier
-}
+tvm-measurements = ( tvm-mrs<7, 48> // tvm-mrs<8, 64> //   ; SHA-384, SHA-512,
+                     tvm-mrs<11, 48> // tvm-mrs<12, 64> )  ; SHA3-384, SHA3-512
 
-tvm-initial-measurements = (
-   tvm-initial-measurements-label => [ 1*8 riscv-cove-measurement ]
+tvm-mrs<alg, len> = (
+   riscv-cove-hash-alg-label => alg
+   riscv-cove-tvm-initial-msmt-label => bytes .size len
+   riscv-cove-tvm-runtime-msmts-label => [ 18*18 bytes .size len ]
 )
-----
 
-====== TVM Runtime Measurements Claim
-
-The TVM runtime measurements claim value is the list of all runtime measurements
-for the TVM. The list must contain at most 18 entries.
-
-By calling into the `sbi_covg_extend_measurement()` SBI FID, a TVM guest can
-extend TVM measurements after the TVM is finalized. The extended measurement
-values are stored into a set of runtime measurement registers.
-
-[caption="Figure {counter:image}: ", reftext="Figure {image}"]
-[title= "TVM Runtime Measurements Claim"]
-[source,cddl]
-----
-tvm-runtime-measurements-label = TBD
-
-tvm-runtime-measurements = (
-   tvm-runtime-measurements-label => [ 1*18 riscv-cove-measurement ]
-)
+riscv-cove-tvm-initial-msmt-label = TBD
+riscv-cove-tvm-runtime-msmts-label = TBD
+riscv-cove-hash-alg-label = TBD
 ----
 
 ==== Evidence Generation

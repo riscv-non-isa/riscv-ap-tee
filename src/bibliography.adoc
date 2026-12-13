@@ -49,9 +49,6 @@ https://datatracker.ietf.org/doc/rfc9052/[https://datatracker.ietf.org/doc/rfc90
 * [[[Hash_Algorithm_Names,16]]] IANA Hash Function Textual Names
 https://www.iana.org/assignments/hash-function-text-names/hash-function-text-names.xhtml[https://www.iana.org/assignments/hash-function-text-names/hash-function-text-names.xhtml
 
-* [[[TCG_Client,17]]] TCG PC Client Platform Profile
-https://trustedcomputinggroup.org/resource/pc-client-specific-platform-firmware-profile-specification/
-
 * [[[X509,18]]] X.509 Certificate Profile
 https://www.rfc-editor.org/rfc/rfc5280[https://www.rfc-editor.org/rfc/rfc5280
 
@@ -84,3 +81,12 @@ https://TEE.fail
 
 * [[[ROWHAMMER,28]]] Row Hammer
 https://en.wikipedia.org/wiki/Row_hammer
+
+* [[[FIPS180,29]]] National Institute of Standards and Technology, "Secure Hash Standard (SHS)", FIPS 180-4, DOI 10.6028/NIST.FIPS.180-4, August 2015
+https://nvlpubs.nist.gov/nistpubs/FIPS/NIST.FIPS.180-4.pdf
+
+* [[[FIPS202,30]]] National Institute of Standards and Technology, "SHA-3 Standard: Permutation-Based Hash and Extendable-Output Functions", FIPS 202, DOI 10.6028/NIST.FIPS.202, August 2015
+https://nvlpubs.nist.gov/nistpubs/FIPS/NIST.FIPS.202.pdf
+
+* [[[NI_HASH,32]]] IANA Named Information Hash Algorithm Registry
+https://www.iana.org/assignments/named-information/
