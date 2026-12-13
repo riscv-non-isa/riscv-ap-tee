@@ -249,6 +249,22 @@ riscv-cove-record = [
 ]
 ----
 
+The TSM encodes the Evidence collection, the TVM token, and the token's
+protected header and claims set in the core deterministic encoding of RFC
+8949<<CBOR>> Section 4.2.1.
+
+A Verifier refuses Evidence whose collection type it does not implement. A
+Verifier also refuses a TVM token whose `crit` (<<COSE>> Section 3.1) lists a
+header parameter that is absent or that the Verifier does not understand. A
+Verifier ignores what it does not understand among:
+
+* the text-keyed members of the Evidence collection;
+* what `"tsm"` holds besides the path (see <<tsm_certificate>>);
+* the claims of the TVM token;
+* the TVM token's header parameters that its `crit` does not list.
+
+A TSM adds to these only what weakens no guarantee of a TVM.
+
 [[tsm_certificate]]
 ===== TSM Certificate Chain
 
@@ -296,7 +312,72 @@ riscv-cove-tvm-token-protected = {
 }
 ----
 
+[[cove_eat_profile]]
+===== CoVE EAT Profile
+
+The CoVE EAT profile, an EAT profile of RFC 9711<<EAT>>, applies to the TVM
+token. It addresses the profile issues of RFC 9711 Section 6.3 as follows:
+
+[cols="2,5", options="header"]
+|===
+| Profile Issue                 | CoVE EAT Profile Requirement
+
+| Profile identifier
+a| `tag:riscv.org,2026:cove-evidence`, the collection type of the Evidence (see
+<<Evidence Structure>>). The profile is partial (RFC 9711 Section 6.2), as it
+leaves the COSE algorithm to the platform. An `eat_profile` claim identifies
+only full profiles, so the TVM token has no `eat_profile` claim. A later
+specification keeps this identifier if it adds only:
+
+* content that a Verifier ignores when it does not understand it and that
+  weakens no guarantee of a TVM (see <<Evidence Structure>>),
+* header parameters that `crit` lists, or
+* `MR0` descriptor types that a TVM has only if its host enabled a new feature
+  (see <<Initial Measurement Register>>).
+
+Otherwise, it takes another identifier, e.g., when it changes what a claim
+means.
+
+| JSON or CBOR, encoding and serialization (6.3.1 to 6.3.4)
+| CBOR only, in the core deterministic encoding (see <<Evidence Structure>>).
+
+| CBOR tags (6.3.5)
+| A tagged COSE_Sign1 (tag 18), without the CWT tag (61).
+
+| COSE protection (6.3.6)
+| COSE_Sign1 only; the claims are neither MACed nor encrypted.
+
+| COSE algorithms (6.3.7)
+| The TSM signs with its attestation key's algorithm, which the Endorsement of
+  the platform names. It is a fully specified COSE algorithm<<COSE_FS>>, e.g.,
+  ESP384 (-51), Ed25519 (-19) or ML-DSA-87 (-50)<<COSE_MLDSA>>, so that the
+  `alg` of the TVM token alone identifies it. A Verifier implements the
+  algorithms of the platforms whose Endorsements it accepts.
+
+| Detached EAT bundles (6.3.8)
+| Not used.
+
+| Key identification (6.3.9)
+| The TSM key certificate (see <<tsm_certificate>>).
+
+| Endorsement identification (6.3.10)
+| None in the TVM claims; the native fields of the TSM certificate chain
+  identify the Endorsements.
+
+| Freshness (6.3.11)
+| One `eat_nonce`, the report data of the TVM (see <<TVM Report Data Claim>>),
+  into which the TVM binds the Verifier's nonce. The TSM certificate chain
+  carries no nonce; its freshness follows from the fresh TVM token that the
+  certified key verifies.
+
+| Claims requirements (6.3.12)
+| The claims of <<TVM Claims>>.
+|===
+
 ===== TVM Claims
+
+The CoVE claims, those other than `eat_nonce`, use keys less than -65536 from
+the Private Use range of the IANA CWT Claims registry<<CWT>>.
 
 [caption="Figure {counter:image}: ", reftext="Figure {image}"]
 [title= "TVM Claims Map"]
@@ -306,6 +387,7 @@ riscv-cove-tvm-claims = {
    tvm-report-data          ; Report data of the TVM
  ? tvm-identity             ; TVM identity
    tvm-measurements         ; MR0 to MR18 and their hash algorithm
+ * int => any               ; Claims not defined here
 }
 ----
 
@@ -350,11 +432,11 @@ separately from the host provided TVM identity.
 [title= "TVM Identity Claim"]
 [source,cddl]
 ----
-tvm-identity-label = TBD
+tvm-identity-label = -65539
 tvm-identity-type = bytes .size 64
 
 tvm-identity = (
-   tvm-identity-label => tvm-identity-type
+   tvm-identity-label ^ => tvm-identity-type
 )
 ----
 
@@ -376,7 +458,7 @@ tvm-mrs<alg, len> = (
    riscv-cove-tvm-runtime-msmts-label => [ 18*18 bytes .size len ]
 )
 
-riscv-cove-tvm-initial-msmt-label = TBD
-riscv-cove-tvm-runtime-msmts-label = TBD
-riscv-cove-hash-alg-label = TBD
+riscv-cove-tvm-initial-msmt-label = -65537
+riscv-cove-tvm-runtime-msmts-label = -65538
+riscv-cove-hash-alg-label = -65540
 ----

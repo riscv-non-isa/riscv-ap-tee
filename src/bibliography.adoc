@@ -75,3 +75,9 @@ https://datatracker.ietf.org/doc/rfc8610/
 
 * [[[COAP_CF,35]]] IANA CoAP Content-Formats Registry
 https://www.iana.org/assignments/core-parameters/core-parameters.xhtml#content-formats
+
+* [[[COSE_FS,39]]] IETF RFC 9864 Fully-Specified Algorithms for JSON Object Signing and Encryption (JOSE) and CBOR Object Signing and Encryption (COSE)
+https://datatracker.ietf.org/doc/rfc9864/
+
+* [[[COSE_MLDSA,40]]] IETF RFC 9964 ML-DSA for JSON Object Signing and Encryption (JOSE) and CBOR Object Signing and Encryption (COSE)
+https://datatracker.ietf.org/doc/rfc9964/
