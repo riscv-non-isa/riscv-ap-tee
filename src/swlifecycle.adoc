@@ -59,8 +59,9 @@ The VMM may assign memory to the TVM via a sequence of
 contain G-stage paging structures entries that translate a TVM's guest
 physical address to the host physical address, while the latter two are used
 to hold TVM data and are referenced by the hgatp leaf page table entries. For
-pages added to the TVM, the VMM must invoke `sbi_covh_add_tvm_measured_pages()`
-which extends the initial measurement hash of the TVM. The hash will be used by
+initial pages, the VMM must invoke `sbi_covh_add_tvm_measured_pages()` or
+`sbi_covh_add_tvm_unmeasured_pages()`, which extend the initial measurement
+hash of the TVM. The hash will be used by
 the TSM to generate the attestation report (evidence) when requested by a
 challenger (relying party).
 The VMM must add pages to a TVM in ascending guest physical order.

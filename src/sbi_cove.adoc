@@ -187,7 +187,8 @@ The host can create a confidential page region by calling
 The region can be sparsely populated, and since the host cannot directly access
 confidential memory, it must copy the TVM code and data payload from
 non-confidential memory to confidential memory by calling
-`sbi_covh_add_tvm_measured_pages()`. This operation requires the host to convert
+`sbi_covh_add_tvm_measured_pages()` or `sbi_covh_add_tvm_unmeasured_pages()`.
+This operation requires the host to convert
 a sufficient number of non-confidential pages to confidential by calling
 `sbi_covh_convert_pages()` or by using converted pages that aren't currently
 assigned to a TVM. The TSM copies the payload for the TVM from non-confidential
@@ -1666,6 +1667,27 @@ The possible error codes returned in `sbiret.error` are shown below.
 | SBI_ERR_FAILED          | The operation failed for unknown reasons.
 |===
 
+[#sbi_covh_add_tvm_unmeasured_pages]
+=== Function: COVE Host Add TVM Unmeasured Pages (FID #20)
+[source, C]
+-----
+struct sbiret sbi_covh_add_tvm_unmeasured_pages(unsigned long tvm_guest_id,
+                                                unsigned long source_address,
+                                                unsigned long dest_address,
+                                                unsigned long tsm_page_type,
+                                                unsigned long num_pages,
+                                                unsigned long tvm_guest_gpa);
+-----
+Copies and maps pages like `sbi_covh_add_tvm_measured_pages()`, with the same
+arguments, rules and error codes, but `MR0` takes only the GPA of each of their
+4 KiB pages, not their contents (see <<Initial Measurement Register>>).
+
+In these pages, the host passes the data that it chooses for each instance of a
+TVM image, e.g., the guest FDT, so that `MR0` does not depend on that data.
+Before a TVM relies on the contents of an unmeasured page, it measures them into
+a runtime measurement register, so that its Evidence reports them (see
+<<Runtime Measurement Registers>>).
+
 == COVE Interrupt Extension (EID #0x434F5649 "COVI")
 The CoVE Interrupt extension supplements the CoVE Host extension with
 hardware-assisted interrupt virtualization using the RISC-V Advanced Interrupt
@@ -2639,6 +2661,10 @@ address space.
 The range to be unmapped must already have been invalidated and fenced, and
 must lie within a
 removable region of the guest's physical address space.
+
+| <<sbi_covh_add_tvm_unmeasured_pages, sbi_covh_add_tvm_unmeasured_pages>> |
+Copies and maps pages like `sbi_covh_add_tvm_measured_pages()`, but does not
+measure their contents.
 
 | sbi_covh_page_relocate                     | Relocate a page for an
 existing mapping for a TVM page. This operation allows the VMM to reassign

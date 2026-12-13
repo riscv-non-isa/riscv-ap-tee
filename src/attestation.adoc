@@ -112,7 +112,8 @@ by its Named Information Hash Algorithm Registry<<NI_HASH>> identifier.
 ===== Initial Measurement Register
 
 `MR0` measures the TVM's initial pages and the boot vCPU's entry state. The
-initial pages are those that `sbi_covh_add_tvm_measured_pages()` adds.
+initial pages are the measured pages, which `sbi_covh_add_tvm_measured_pages()`
+adds, and the unmeasured pages, which `sbi_covh_add_tvm_unmeasured_pages()` adds.
 
 The TSM extends `MR0` with the page descriptor of each 4 KiB initial page, in
 the order of the host's add calls and, within a call, in ascending guest
@@ -124,16 +125,17 @@ with the promotion descriptor, an 8-byte `type` of value 3 (see
 
 A descriptor concatenates its fields in table order without padding. Its
 integers are little-endian and unsigned, zero-extended on RV32. Descriptor
-`type` values other than 0, 2 and 3 are reserved.
+`type` values other than 0 to 3 are reserved.
 
 .MR0 Page Descriptor
 [cols="1,1,5", options="header"]
 |===
 | Field     | Size (bytes) | Value
-| `type`    | 8            | 0.
+| `type`    | 8            | 0 for a measured page, 1 for an unmeasured page.
 | `gpa`     | 8            | The page GPA.
-| `content` | `L`          | The `H~alg~` digest of the 4 KiB page content, as
-                             loaded into the TVM.
+| `content` | `L`          | For a measured page, the `H~alg~` digest of the
+                             4 KiB page content, as loaded into the TVM. For an
+                             unmeasured page, `L` zero bytes.
 |===
 
 .MR0 Boot Descriptor
