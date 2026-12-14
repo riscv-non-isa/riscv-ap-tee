@@ -22,9 +22,6 @@ https://github.com/riscv/riscv-debug-spec/blob/master/riscv-debug-stable.pdf
 * [[[OT,7]]] OpenTitan
 https://opentitan.org/
 
-* [[[TCGG,8]]] Trusted Computing Group (TCG) Glossary, Version 1.1 Revision 1.0
-https://trustedcomputinggroup.org/resource/tcg-glossary/
-
 * [[[RVIAIA,9]]] The RISC-V Advanced Interrupt Architecture Document v0.2.1-draft
 https://github.com/riscv/riscv-aia/releases[https://github.com/riscv/riscv-aia/releases
 

@@ -25,27 +25,6 @@ generation interface.
 
 === Measurements
 
-A CoVE workload measurement is a cryptographic hash of at least one of the
-TCB elements for the workload. Measurements can only be extended with additional
-data, by applying a cryptographic hash algorithm (`H~alg~`) to the current
-measurement value (`M~current~`):
-
-:stem: asciimath
-[.center]
-[stem]
-++++
-M_{extended} = H_{alg}(M_{current} || NewData)
-++++
-
-Measurements must be stored in integrity protected measurement registers,
-either in the Hardware RoT of Measurement (RoTM) or in the TSM when it acts as
-an extended RoTM.
-
-In order to verify a workload environment trustworthiness, the remote
-attestation service must be able to compare the CoVE TCB measurements with a
-set of reference values. All components of what constitues the workload Trusted
-Computing Base (TCB) must be measured and included in the attestation evidence.
-
 ==== TCB Elements
 
 Elements considered to be in the TCB for CoVE workloads are both hardware
@@ -181,8 +160,7 @@ implementation.
 
 === Attestation
 
-All above described TCB elements measurements are added to an attestation
-evidence and then reported to relying parties. The attestation mechanism
+The attestation mechanism
 and protocol that take place between the attester (i.e., the TVM) and the
 remote attestation service are out of the scope of this document.
 
