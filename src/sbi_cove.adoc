@@ -1086,7 +1086,8 @@ TVM identity can be leveraged as follows:
 VM orchestration mechanisms. This could be, e.g., the hash value for a policy
 file the guest is expected to apply at runtime.
 2. The guest compares the passed host data with the `tvm-identity` claim of
-its TVM token and can decide to use it or not depending on this local
+a TVM token that it got in confidential memory
+and can decide to use it or not depending on this local
 verification process.
 3. When requesting a confidential resource, the relying party can check that
 the host provided identity data is trustworthy and that the guest measurements
@@ -1098,6 +1099,8 @@ Giving TVMs an identity is optional and the TSM must not include a TVM identity
 claim in the TVM attestation token when `tvm_identity_addr` is set to 0.
 When a TVM identity is provided, the `tvm_identity_addr` must be different than
 0 and 64B-aligned.
+It is the host physical address of non-confidential memory, from which the TSM
+copies the TVM identity during this call.
 
 The TSM enforces that a TVM virtual harts cannot be entered unless the TVM
 measurement is committed
@@ -1142,6 +1145,7 @@ The `entry_sepc` is the guest physical address at which the vCPU execution will 
 `tvm_identity_addr` is an optional, when set, it points to a 64-bytes buffer
 containing a host-defined TVM identity, see `sbi_covh_finalize_tvm()` for more
 details.
+It is a host physical address.
 
 The VM should be promoted as early in the boot process as possible to minimize
 changes in memory contents so that the resulting integrity measurement hashes
@@ -1177,6 +1181,7 @@ OS/VMM. The possible error codes are shown below.
 | Error code              | Description
 | SBI_SUCCESS             | The operation completed successfully.
 | SBI_ERR_INVALID_ADDRESS | `fdt_addr` was invalid.
+| SBI_ERR_INVALID_PARAM   | `tvm_identity_addr` was invalid.
 | SBI_ERR_AUTH            | Local attestation failed.
 | SBI_ERR_OUT_OF_MEMORY   | Not enough confidential memory to store TVM.
 | SBI_ERR_FAILED          | The operation failed for unknown reasons.
