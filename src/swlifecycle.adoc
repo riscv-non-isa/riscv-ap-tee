@@ -75,8 +75,8 @@ not be assigned to a non-confidential VM or another TVM. The pages may be lazily
 added to the TVM subsequent to the TVM execution using the
 `sbi_covh_add_tvm_zero_pages()`.
 
-Lastly, the VMM can assign memory to the TVM to hold virtual hart state in
-`sbi_covh_create_tvm_vcpu()` TEECALL. Before the VMM can start
+Lastly, the VMM can assign memory to the TVM to hold virtual hart state by
+calling `sbi_covh_create_tvm_vcpu()`. Before the VMM can start
 executing the TVM virtual harts, the VMM must finalize the initial
 measurement of the TVM via `sbi_covh_finalize_tvm()`. The TSM prevents any
 TVM virtual harts from being entered until the TVM initialization is
@@ -105,11 +105,12 @@ memory are deterministic and therefore meaningful for attestation.
 
 === TVM execution
 
-The VMM uses `sbi_covh_run_tvm_vcpu()` to (re)activate a virtual hart for a
-specific TVM (identified by the unique identifier). This TEECALL traps into
-the TSM-driver which affects the context switch to the TSM. The TSM then
-manages the activation of the virtual hart on the calling physical hart. During
-this activation the TCB's firmware can enforce that
+The VMM calls `sbi_covh_run_tvm_vcpu()` to run a TVM virtual hart on
+the calling physical hart. In DM1, the TSM-driver delivers the request
+via <<dm1-tsm-enter,TSM-enter>>. The call completes when the TSM reports
+a TVM exit to the VMM through `sbi_covt_return()`.
+
+During activation the TCB's firmware can enforce that
 stale TLB entries that govern guest physical to host physical page access
 have been evicted across all hart TLBs. There may also be TLB flushes for
 the virtual-harts due to VS-stage translation changes (guest virtual to

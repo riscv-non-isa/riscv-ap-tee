@@ -1,0 +1,66 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1320" height="768" viewBox="0 0 1320 768"
+     role="img" aria-labelledby="title desc">
+  <title id="title">DM1 control transfers</title>
+  <desc id="desc">The Host issues an SBI request to the TSM-driver. TSM-enter uses
+    MRET to the saved TSM PC. TSM-exit occurs when the driver accepts a CoVT ECALL.
+    Only a return with a result leads to MRET to the Host. The TSM can also enter
+    a TVM by SRET and receive a delegated trap from it.</desc>
+  <rect width="1320" height="768" fill="white"/>
+  <g fill="none" stroke="#9aaeb9" stroke-width="2" stroke-dasharray="6 5">
+    <rect x="184" y="24" width="504" height="438" rx="10"/>
+    <rect x="780" y="24" width="504" height="438" rx="10"/>
+  </g>
+  <path d="M35 264 H1285 M35 551 H1285" fill="none" stroke="#73838c"
+        stroke-width="2" stroke-dasharray="2.5 5"/>
+  <g stroke-width="2.3">
+    <rect x="267" y="95" width="338" height="99" rx="8" fill="#dfedf7" stroke="#7195af"/>
+    <rect x="267" y="313" width="338" height="105" rx="8" fill="#dfedf7" stroke="#7195af"/>
+    <rect x="863" y="95" width="338" height="99" rx="8" fill="#f0f1f2" stroke="#92999e"/>
+    <rect x="863" y="313" width="338" height="105" rx="8" fill="#e1f0dc" stroke="#779870"/>
+    <rect x="346" y="627" width="776" height="107" rx="8" fill="#e6eeec" stroke="#809991"/>
+  </g>
+  <g fill="none" stroke="#24333d" stroke-width="2.35" stroke-linecap="round" stroke-linejoin="round">
+    <path d="M436 201 V215 M436 249 V306 M429 299 L436 306 L443 299"/>
+    <path d="M939 306 V249 M939 215 V201 M932 208 L939 201 L946 208"/>
+    <path d="M1125 201 V215 M1125 249 V306 M1118 299 L1125 306 L1132 299"/>
+    <path d="M334 425 V471 M334 540 V586 H466 V620
+             M459 613 L466 620 L473 613"/>
+    <path d="M620 620 V586 H538 V540 M538 471 V425
+             M531 432 L538 425 L545 432"/>
+    <path d="M848 620 V586 H930 V540 M930 471 V425
+             M923 432 L930 425 L937 432"/>
+    <path d="M1134 425 V471 M1134 540 V586 H1002 V620
+             M995 613 L1002 620 L1009 613"/>
+  </g>
+  <g font-family="Arial, Helvetica, sans-serif" text-anchor="middle" fill="#181818">
+    <g font-size="25">
+      <text x="436" y="67">Host Domain</text>
+      <text x="1032" y="67">Confidential Domain</text>
+    </g>
+    <g font-size="21">
+      <text x="93" y="152">VU/VS-mode</text>
+      <text x="93" y="373">HS-mode</text>
+      <text x="93" y="688">M-mode</text>
+    </g>
+    <g font-size="24">
+      <text x="436" y="153">Normal VM</text>
+      <text x="436" y="374">Host OS / VMM</text>
+      <text x="1032" y="153">TVM</text>
+      <text x="1032" y="374">TSM</text>
+      <text x="734" y="689">RDSM &#183; TSM-driver</text>
+    </g>
+    <g font-size="18">
+      <text x="436" y="239">Guest SBI</text>
+      <text x="939" y="239">SRET to TVM</text>
+      <text x="1125" y="239">Delegated trap</text>
+      <text x="334" y="497">ECALL</text>
+      <text x="538" y="497">MRET to Host</text>
+      <text x="930" y="497">TSM-enter &#183; MRET</text>
+      <text x="1134" y="497">TSM-exit &#183; ECALL</text>
+      <text x="334" y="524">CoVH / CoVI request</text>
+      <text x="538" y="524">SBI result</text>
+      <text x="930" y="524">To saved TSM PC</text>
+      <text x="1134" y="524">Accepted CoVT call</text>
+    </g>
+  </g>
+</svg>
