@@ -612,27 +612,11 @@ secondary confidentiality, integrity attacks.
     attestation evidence to forge or masquerade as a TVM.
 
 6+^| **Mitigations**
-6+a| The platform TCB (RoT, RDSM, TSM) must enforce the measured boot chain to
-     enforce measurement of all TCB elements, and implement a RTM (root of trust
-     for measurement) and RTR (root of trust for reporting) functions to record
-     and report measurements of TCB elements as cryptographically-signed
-     evidence of the static and dynamic state of the TCB. +
-     Any tamper of the boot of the platform TEE elements or the dynamic
-     measurements of the TVM assets (code/data) must be reported via
-     cryptographically-hashed attestation evidence. +
-     The attestation data must be well documented (transparent and auditable),
-     and use key strengths and algorithms appropos geo-specific guidelines,
-     for example, ECDSA with SHA512. +
-     Each layer of the TCB must be reported and must be appropriately isolated
-     to be able to protect the key material used to endorse the next privilege
-     layer, for example, using TCG DICE Protection Environment functions. +
-     Each TCB layer must be version controlled to prevent downgrade attacks by
-     the operating host environment. +
+6+a| CoVE's desired properties for the platform layers and the TSM are in
+     <<Layered Evidence>>, and the TSM reports the TVM in the TVM token (see
+     <<TVM Token>>). +
      All mutable TCB elements must be updatable, and ideally should be
-     updatable at runtime without requiring platform resets. TVMs may opt-in
-     if TCB updates are permitted. +
-     The TEE TCB should not be affected by other TCB reporting chains. TEE TCB
-     is separately reportable and recoverable.
+     updatable at runtime without requiring platform resets.
 |===
 
 ==== CoVE-T017 - Malicious creation of stale address translation cache entries
@@ -701,8 +685,7 @@ debug mode accessible information.
      and prevent data leakage due
      to PMU information (fingerprint attacks) +
      The RoT must enforce that any intrusive debug or trace is enabled via the
-     RoT authentication, and when enabled is reported in the attestation
-     evidence associated with the TVM. +
+     RoT authentication. +
      Any software (self-hosted) debug and performance monitoring state must be
      safely context switched by the TSM, and for supervisor domains by the RDSM.
 

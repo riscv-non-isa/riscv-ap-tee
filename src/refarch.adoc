@@ -214,22 +214,7 @@ scrubbing memory when being assigned to a TVM.
 
 === TSM initialization
 
-The CoVE architecture requires a hardware root-of-trust (RoT) for supporting
-TCB measurement, reporting and storage <<TCGG>>. The root-of-trust for
-measurement (RTM) is defined as the TCB component that performs a
-measurement of an entity and cryptographically signs it as attestation
-evidence subsequently reported to a relying party. The
-root-of-trust for reporting (RTR) is typically a hardware RoT that reliably
-provides authenticity and non-repudiation services for the purposes of
-attesting to the origin, integrity and security version of platform TCB
-components. Each TCB layer should have associated security version numbers
-(SVN) to allow for TCB recovery in the event of security vulnerabilities
-discovered in a prior version of the TCB layer.
-
-During platform initialization, hardware and firmware elements form the RTM
-that measure the
-TSM-driver. The TSM-driver acts as the RTM for the TSM loaded on the
-platform. The TSM-driver initializes the TSM-memory-region for the TSM -
+The TSM-driver initializes the TSM-memory-region for the TSM -
 this TSM-memory-region must be in confidential memory. The TSM binary may be
 provided by the OS/VMM which may independently authenticate the binary
 before loading the binary into the TSM-memory-region via the TSM-driver.
@@ -238,17 +223,12 @@ binary via the TSM-driver or, as in case of some embedded systems, both
 TSM-driver and
 TSM might be loaded as part of the secure boot process (see <<appendix_d>>).
 
-In both cases, the loaded TSM binary must be measured and may be
+In both cases, the loaded TSM binary may be
 authenticated (per cryptographic signature mechanisms) by the TSM-driver
-during the loading process, so that the loaded TSM is reflected in the
-attestation rooted in a hardware RoT. The authentication process provides
+during the loading process. The authentication process provides
 additional control to restrict TSM binaries that can be loaded on the
-platform based on policies such as version, vendor, etc. In addition to the
-measurements, a security version number (SVN) of the TSM should be recorded
-by the TSM-driver into the firmware measurement registers accessible only
-to the TSM-driver and higher privilege components. The measurements and
-versions of the hardware RoT, the TSM-driver and the TSM will subsequently be
-provided as evidence of a specific TSM being loaded on a specific platform.
+platform based on policies such as version, vendor, etc. <<Layered Evidence>>
+gives CoVE's desired properties for how the platform layers report the TSM.
 
 During initialization, the TSM-driver will initialize a TSM-data-region
 within the TSM-memory-region. The TSM-data-region may hold per-hart TSM
@@ -462,10 +442,7 @@ TVMs are prevented from execution after that point.
 
 TSM (and all TVMs) memory is granted by the host OS/VMM but is isolated
 (via access-control and/or confidentiality-protection) by the hardware and TCB
-elements. The TSM, TVM, and hardware isolation methods used must be evident in
-the
-attestation evidence provided for the TVM since it identifies the hardware
-and the TSM-driver.
+elements.
 
 There are two facets of TVM and TSM memory isolation that are
 implementation-specific:
@@ -552,11 +529,8 @@ an authorized debug of the platform. The authentication mechanism used for
 debug authorization is implementation-specific, but must support the
 security properties described in Section 3.12 of the RISC-V Debug
 Support specification version 1.0.0-STABLE <<RVIDBG>>. The RoT may support
-multiple levels of debug authorization depending on access granted. For
-probe-based debugging of the hardware, the RoT performing debug
-authentication must ensure that separate attestation keys are used for TCB
-reporting when probe-debug is authorized vs when the platform is not under
-probe-debug mode. The probe-mode debug authorization process must invalidate
+multiple levels of debug authorization depending on access granted. The
+probe-mode debug authorization process must invalidate
 sealed keys to disallow sealed data access when in probe-debug modes. Note that
 the external debug opt-in control for the hosting supervisor domain must be
 independent from the confidential supervisor domain. Similarly, external debug

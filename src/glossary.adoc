@@ -18,12 +18,6 @@ Multiple APs may be used within a logical system.
 security posture of the confidential workload based on verifying a set of
 HW-rooted cryptographically-protected evidence.
 
-| CDI | Compound device identifier (CDI) is the value that represents the
-hardware, software and firmware combination measured by the TCB elements
-transitively. A CDI is the output of a DICE <<DICE>> and is passed to the entity
-which is measured by the previous TCB layer. The CDI is a secret that may be
-certified to use for attestation protocols.
-
 | Confidential Computing | A computing paradigm that protects data in use by
 performing computation in a hardware-based, attested TEE.
 
@@ -93,11 +87,7 @@ and may take on the role of a Device Identification Composition Engine
 | SVN | Security version number (SVN) is the meta-data about the Trusted
 Compute Base (TCB) components that conveys the security posture of the TCB.
 The SVN is a monotonically increasing number that represents TCB's version.
-It gets increased with TCB updates, causing these updates to be reflected in
-the attestation. The SVN is hence provided as part of the attestation
-information as part of the evidence of the TCB in use. The SVN is typically
-combined with other meta-data elements when evaluating the attestation
-information.
+It gets increased with TCB updates.
 
 | TAP | TVM attestation payload (TAP) is a block of memory in a VM that TSM uses
 to perform local attestation as part of promoting a VM to a TVM.

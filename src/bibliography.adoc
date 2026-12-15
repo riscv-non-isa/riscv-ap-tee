@@ -22,9 +22,6 @@ https://github.com/riscv/riscv-debug-spec/blob/master/riscv-debug-stable.pdf
 * [[[OT,7]]] OpenTitan
 https://opentitan.org/
 
-* [[[TCGG,8]]] Trusted Computing Group (TCG) Glossary, Version 1.1 Revision 1.0
-https://trustedcomputinggroup.org/resource/tcg-glossary/
-
 * [[[RVIAIA,9]]] The RISC-V Advanced Interrupt Architecture Document v0.2.1-draft
 https://github.com/riscv/riscv-aia/releases[https://github.com/riscv/riscv-aia/releases
 
@@ -40,23 +37,8 @@ https://datatracker.ietf.org/doc/rfc8949/[https://datatracker.ietf.org/doc/rfc89
 * [[[CWT,13]]] CBOR Web Token
 https://datatracker.ietf.org/doc/rfc8392/[https://datatracker.ietf.org/doc/rfc8392/
 
-* [[[UCCS,14]]] Unprotected CWT Claims Sets
-https://datatracker.ietf.org/doc/draft-ietf-rats-uccs/[https://datatracker.ietf.org/doc/draft-ietf-rats-uccs/
-
 * [[[COSE,15]]] CBOR Object Signing and Encryption
 https://datatracker.ietf.org/doc/rfc9052/[https://datatracker.ietf.org/doc/rfc9052/
-
-* [[[Hash_Algorithm_Names,16]]] IANA Hash Function Textual Names
-https://www.iana.org/assignments/hash-function-text-names/hash-function-text-names.xhtml[https://www.iana.org/assignments/hash-function-text-names/hash-function-text-names.xhtml
-
-* [[[TCG_Client,17]]] TCG PC Client Platform Profile
-https://trustedcomputinggroup.org/resource/pc-client-specific-platform-firmware-profile-specification/
-
-* [[[X509,18]]] X.509 Certificate Profile
-https://www.rfc-editor.org/rfc/rfc5280[https://www.rfc-editor.org/rfc/rfc5280
-
-* [[[X509_DSA,19]]] X.509 Algorithms for DSA and ECDSA
-https://datatracker.ietf.org/doc/rfc5758/[https://datatracker.ietf.org/doc/rfc5758/
 
 * [[[RVISD,20]]] RISC-V Supervisor Domain Access Protection
 https://github.com/riscv/riscv-smmtt/releases/download/v1.0.4/smmtt-spec.pdf
@@ -70,17 +52,32 @@ https://github.com/riscv-non-isa/riscv-ap-tee-io/releases/download/v0.1.0/riscv-
 * [[[UEFI, 23]]] Unified Extensible Firmware Interface (UEFI) Specification v2.11
 https://uefi.org/specs/UEFI/2.11/index.html
 
-* [[[RFC8032,24]]] IETF RFC 8032 Edwards-Curve Digital Signature Algorithm (EdDSA)
-https://datatracker.ietf.org/doc/rfc8032/
-
-* [[[DSS,25]]] National Institute of Standards and Technology, "Digital Signature Standard (DSS)", FIPS 186-5, DOI 10.6028/NIST.FIPS.186-5, February 2023
-https://nvlpubs.nist.gov/nistpubs/FIPS/NIST.FIPS.186-5.pdf
-
-* [[[RFC5752,26]]] IETF RFC 5752 Multiple Signatures in Cryptographic Message Syntax (CMS)
-https://datatracker.ietf.org/doc/rfc5752/
-
 * [[[TEEFAIL,27]]] TEE.fail: Breaking Trusted Execution Environments via DDR5 Memory Bus Interposition
 https://TEE.fail
 
 * [[[ROWHAMMER,28]]] Row Hammer
 https://en.wikipedia.org/wiki/Row_hammer
+
+* [[[FIPS180,29]]] National Institute of Standards and Technology, "Secure Hash Standard (SHS)", FIPS 180-4, DOI 10.6028/NIST.FIPS.180-4, August 2015
+https://nvlpubs.nist.gov/nistpubs/FIPS/NIST.FIPS.180-4.pdf
+
+* [[[FIPS202,30]]] National Institute of Standards and Technology, "SHA-3 Standard: Permutation-Based Hash and Extendable-Output Functions", FIPS 202, DOI 10.6028/NIST.FIPS.202, August 2015
+https://nvlpubs.nist.gov/nistpubs/FIPS/NIST.FIPS.202.pdf
+
+* [[[NI_HASH,32]]] IANA Named Information Hash Algorithm Registry
+https://www.iana.org/assignments/named-information/
+
+* [[[CMW,33]]] IETF RFC 9999 Remote ATtestation procedureS (RATS) Conceptual Message Wrapper (CMW)
+https://datatracker.ietf.org/doc/rfc9999/
+
+* [[[CDDL,34]]] IETF RFC 8610 Concise Data Definition Language (CDDL)
+https://datatracker.ietf.org/doc/rfc8610/
+
+* [[[COAP_CF,35]]] IANA CoAP Content-Formats Registry
+https://www.iana.org/assignments/core-parameters/core-parameters.xhtml#content-formats
+
+* [[[COSE_FS,39]]] IETF RFC 9864 Fully-Specified Algorithms for JSON Object Signing and Encryption (JOSE) and CBOR Object Signing and Encryption (COSE)
+https://datatracker.ietf.org/doc/rfc9864/
+
+* [[[COSE_MLDSA,40]]] IETF RFC 9964 ML-DSA for JSON Object Signing and Encryption (JOSE) and CBOR Object Signing and Encryption (COSE)
+https://datatracker.ietf.org/doc/rfc9964/

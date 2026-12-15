@@ -102,8 +102,9 @@ COVH calls.
 
 To promote a non-confidential VM to a TVM, the OS/VMM invokes the
 `sbi_covh_promote_to_tvm()`, presenting the VM's state (the CPU state, VM's
-data, page tables) to the TSM. The TSM then measures and then copies the entire
-VM's state into confidential memory. This is performed as a single operation
+data, page tables) to the TSM. The TSM then copies the VM's state into
+confidential memory and measures the copy (see <<Promoted TVMs>>). This is
+performed as a single operation
 after which the newly created TVM is in the `TVM_RUNNABLE` state.
 
 [NOTE]
@@ -186,7 +187,8 @@ The host can create a confidential page region by calling
 The region can be sparsely populated, and since the host cannot directly access
 confidential memory, it must copy the TVM code and data payload from
 non-confidential memory to confidential memory by calling
-`sbi_covh_add_tvm_measured_pages()`. This operation requires the host to convert
+`sbi_covh_add_tvm_measured_pages()` or `sbi_covh_add_tvm_unmeasured_pages()`.
+This operation requires the host to convert
 a sufficient number of non-confidential pages to confidential by calling
 `sbi_covh_convert_pages()` or by using converted pages that aren't currently
 assigned to a TVM. The TSM copies the payload for the TVM from non-confidential
@@ -520,9 +522,6 @@ note right of Host
 end note
 TSM -> TSM: Add vcpu to TVM using confidential memory
 end
-
-Host -> TSM: Set TVM entry-point and other config. register state for boot vcpu
-TSM -> TSM: Extend TVM measurements with entry point and config state
 
 Host -> TSM: Finalize TVM to be able to execute vcpus
 TSM -> TSM: Finalize TVM measurements and make TVM state "TVM_RUNNABLE"
@@ -1068,12 +1067,13 @@ vCPU. Both `entry_sepc` and `entry_arg` are included in the measurement
 of the TVM. `entry_sepc` is the guest physical address to start the boot vCPU
 from and `entry_arg` is the guest physical address of guest flattened device
 tree (FDT) and is passed as an argument to the boot vCPU in `a1` GPR.
+See <<Initial Measurement Register>>. A call that fails changes nothing.
 
 `tvm_identity_addr` points to a 64-bytes buffer containing a host-defined TVM
 identity. This piece of data can be used to bind TVMs to a host-defined identity
 (e.g., an attestation service public key, a guest configuration file hash, an
 attestation policy description, etc.). Although this piece of data is included
-in the TVM attestation certificate as a dedicated TVM claim (`tvm-identity`), it
+in the TVM token as a dedicated TVM claim (`tvm-identity`), it
 is *not* included in the TVM measurements. That allows for the host to
 optionally personalize cryptographically identical TVMs through an attestable
 and verifiable identity.
@@ -1085,8 +1085,9 @@ TVM identity can be leveraged as follows:
 1. The host passes some information to the guest through, e.g., some out-of-band
 VM orchestration mechanisms. This could be, e.g., the hash value for a policy
 file the guest is expected to apply at runtime.
-2. The guest compares the passed host data with the `tvm-identity` attestation
-certificate claim and can decide to use it or not depending on this local
+2. The guest compares the passed host data with the `tvm-identity` claim of
+a TVM token that it got in confidential memory
+and can decide to use it or not depending on this local
 verification process.
 3. When requesting a confidential resource, the relying party can check that
 the host provided identity data is trustworthy and that the guest measurements
@@ -1098,6 +1099,8 @@ Giving TVMs an identity is optional and the TSM must not include a TVM identity
 claim in the TVM attestation token when `tvm_identity_addr` is set to 0.
 When a TVM identity is provided, the `tvm_identity_addr` must be different than
 0 and 64B-aligned.
+It is the host physical address of non-confidential memory, from which the TSM
+copies the TVM identity during this call.
 
 The TSM enforces that a TVM virtual harts cannot be entered unless the TVM
 measurement is committed
@@ -1142,6 +1145,7 @@ The `entry_sepc` is the guest physical address at which the vCPU execution will 
 `tvm_identity_addr` is an optional, when set, it points to a 64-bytes buffer
 containing a host-defined TVM identity, see `sbi_covh_finalize_tvm()` for more
 details.
+It is a host physical address.
 
 The VM should be promoted as early in the boot process as possible to minimize
 changes in memory contents so that the resulting integrity measurement hashes
@@ -1155,8 +1159,9 @@ vCPU. This VM's vCPU state is reflected using NACL shared memory. The TSM
 recreates in confidential memory the reflected VM's data and the VM's page
 tables, following the page table configuration defined in HGATP.
 
-Once the TVM's image is completed, the TSM calculates the TVM measurement.
-If `tap_addr` is defined, the TSM uses this TVM measurement to authenticate and
+Once the TVM's image is completed, the TSM measures the TVM (see
+<<TVM Measurements>>). If `tap_addr` is defined, the TSM uses the TVM's runtime
+measurements to authenticate and
 authorize the TVM as part of the local attestation procedure.
 
 If successful, the TSM sets the TVM state to `TVM_RUNNABLE` and returns a unique
@@ -1176,6 +1181,7 @@ OS/VMM. The possible error codes are shown below.
 | Error code              | Description
 | SBI_SUCCESS             | The operation completed successfully.
 | SBI_ERR_INVALID_ADDRESS | `fdt_addr` was invalid.
+| SBI_ERR_INVALID_PARAM   | `tvm_identity_addr` was invalid.
 | SBI_ERR_AUTH            | Local attestation failed.
 | SBI_ERR_OUT_OF_MEMORY   | Not enough confidential memory to store TVM.
 | SBI_ERR_FAILED          | The operation failed for unknown reasons.
@@ -1293,15 +1299,11 @@ value for enum type `tsm_page_type`.
 
 This call must not be made after calling `sbi_covh_finalize_tvm()`.
 
-This operation is used to extend the initial measurement for a TVM for added
-page contents. The operation performs a SHA384 hash extend to the measurement
-register managed by the TSM on a 4 KiB page. The page must be added to a valid GPA
-mapping. The GPA of the page mapped is part of the measurement operation.
+The page must be added to a valid GPA mapping. The TSM extends `MR0` with the
+page descriptor of each added 4 KiB page (see <<Initial Measurement Register>>).
 
-The measurement process is a state machine that must be faithfully reproduced
-by the VMM otherwise, the attestation evidence verification by the relying party
-will fail and the TVM will not be considered trustworthy by the relying party.
 The caller must add pages to a TVM in ascending guest physical order.
+A call that fails adds no page.
 
 The possible error codes returned in `sbiret.error` are shown below.
 
@@ -1669,6 +1671,27 @@ The possible error codes returned in `sbiret.error` are shown below.
 | SBI_ERR_INVALID_ADDRESS | `gpa` was invalid.
 | SBI_ERR_FAILED          | The operation failed for unknown reasons.
 |===
+
+[#sbi_covh_add_tvm_unmeasured_pages]
+=== Function: COVE Host Add TVM Unmeasured Pages (FID #20)
+[source, C]
+-----
+struct sbiret sbi_covh_add_tvm_unmeasured_pages(unsigned long tvm_guest_id,
+                                                unsigned long source_address,
+                                                unsigned long dest_address,
+                                                unsigned long tsm_page_type,
+                                                unsigned long num_pages,
+                                                unsigned long tvm_guest_gpa);
+-----
+Copies and maps pages like `sbi_covh_add_tvm_measured_pages()`, with the same
+arguments, rules and error codes, but `MR0` takes only the GPA of each of their
+4 KiB pages, not their contents (see <<Initial Measurement Register>>).
+
+In these pages, the host passes the data that it chooses for each instance of a
+TVM image, e.g., the guest FDT, so that `MR0` does not depend on that data.
+Before a TVM relies on the contents of an unmeasured page, it measures them into
+a runtime measurement register, so that its Evidence reports them (see
+<<Runtime Measurement Registers>>).
 
 == COVE Interrupt Extension (EID #0x434F5649 "COVI")
 The CoVE Interrupt extension supplements the CoVE Host extension with
@@ -2228,13 +2251,18 @@ This intrinsic is used by a TVM component to get the SBI implementation
 attestation capabilities.
 
 The attestation capabilities let the CoVE implementations expose which hash
-algorithm is being used for measurements, which attestation certificate formats
-are supported, and the number of dedicated measurement registers for the TVM
-initial and runtime measurements.
+algorithm is being used for measurements, and the number of dedicated
+measurement registers for the TVM initial and runtime measurements.
 
 The attestation capabilities structure also contains a map of all TVM
 measurement registers, both initial and runtime ones. Only runtime ones can be
 extended by the TVM guest at runtime.
+`initial_measurements` is 1, `runtime_measurements` is 18, and `msmt_regs[i]`
+describes `MRi` (see <<TVM Measurements>>). The `tcg_pcr_index` of
+`msmt_regs[0]` is `UNMAPPED_TCG_PCR`; for `i` from 1 to 18, it is the PCR index
+that UEFI maps to the CC index of `MRi` (see <<Runtime Measurement Registers>>).
+`msmt_regs[19]` to `msmt_regs[25]` describe no register; every field of them,
+`hash_algorithm` included, is 0.
 
 Both `tvm_cap_addr` and `caps_size` must be page aligned.
 
@@ -2251,13 +2279,6 @@ enum HashAlgorithm : uint32_t {
     Sha3_512,
 };
 
-// CBOR formatted attestation certificate
-#define ATTESTATION_CERTIFICATE_CBOR (1 << 0)
-
-// X.509 formatted attestation certificate,
-// with a TCG DICE compliant extension (UCCS).
-#define ATTESTATION_CERTIFICATE_X509 (1 << 1)
-
 #define MAX_INITIAL_MEASUREMENT_REGISTERS 8
 #define MAX_RUNTIME_MEASUREMENT_REGISTERS 18
 #define MAX_MEASUREMENT_REGISTERS (MAX_INITIAL_MEASUREMENT_REGISTERS \
@@ -2270,11 +2291,8 @@ struct AttestationCapabilities {
     /* The supported hash algorithm */
     enum HashAlgorithm hash_algorithm;
 
-    /*
-     * The supported attestation certificate formats.
-     * This is a bitmap of ATTESTATION_CERTIFICATE_* flags.
-     */
-    uint32_t certificate_formats;
+    /* Reserved, 0. */
+    uint32_t reserved;
 
     /* Number of initial measurement registers */
     uint8_t initial_measurements;
@@ -2310,8 +2328,6 @@ struct MeasurementRegisterDescriptor {
        /*
         * This is the TCG PCR index this measurement maps to, such as [0~16,23]
         * as defined in TCG PC Client Specific Platform Firmware Profile Spec.
-        * Implementations not mapping their measurement registers to TCG
-        * PCR indexes must use UNMAPPED_TCG_PCR for this value.
         */
        uint8_t tcg_pcr_index;
 };
@@ -2346,12 +2362,9 @@ measurements with one additional data blob. The hash function algorithm used to
 generate the measurement data must match the `sbi_covg_get_attcaps`
 reported one.
 
-TVMs can call this function at any time after being finalized. The extended
-runtime measurement register value will be included in all following attestation
-certificates generated via `sbi_covg_get_evidence` calls.
-
 `msmt_buf_addr` must be page aligned and must point to a digest generated by
 the hash function algorithm reported via `sbi_covg_get_attcaps`.
+The digest must lie in confidential memory.
 `msmt_buf_len` must be equal to the hash function output length, which is a
 characteristic of the selected hash function algorithm.
 `msmt_index` must be a valid runtime measurement register index, per the
@@ -2366,7 +2379,10 @@ attestation capabilities reported via `sbi_covg_get_attcaps`.
                             This implies an exit to the host, and a subsequent
                             resume of execution.
 | SBI_ERR_INVALID_ADDRESS | `msmt_buf_addr` was invalid.
-| SBI_ERR_INVALID_PARAM   | The `msmt_index` value is invalid.
+| SBI_ERR_INVALID_PARAM   | `msmt_buf_len` was not the hash function output
+                            length, `msmt_index` was not 1 to 18, or the
+                            digest doesn't lie in a
+                            `CONFIDENTIAL_MEMORY_REGION`.
 | SBI_ERR_FAILED          | The operation failed for unknown reasons.
 |===
 
@@ -2374,38 +2390,32 @@ attestation capabilities reported via `sbi_covg_get_attcaps`.
 === Function: COVE Guest Get Evidence (FID #8)
 [source, C]
 -------
-struct sbiret sbi_covg_get_evidence(unsigned long pub_key_addr,
-                                         unsigned long pub_key_size,
-                                         unsigned long challenge_data_addr,
-                                         unsigned long cert_format,
-                                         unsigned long cert_addr_out,
-                                         unsigned long cert_size);
+struct sbiret sbi_covg_get_evidence(unsigned long report_data_addr,
+                                    unsigned long evidence_addr,
+                                    unsigned long evidence_size);
 -------
-If the `sbi_covg_get_attcaps` enumerates attestation services provided by
-the TSM, then this intrinsic is used by a TVM to get an attestation evidence to
-report to a remote relying party.
+A TVM uses this intrinsic to get Evidence to report to a remote relying party.
 
-This intrisic returns an attestation certificate at the guest physical address
-passed as its fifth argument (`cert_addr_out`). The certificate is signed by the TSM
-attestation key, and includes the TVM attestation evidence. The TSM attestion
-key is also included in the reported TSM token.
+This intrinsic writes the calling TVM's CoVE Evidence collection (see
+<<Evidence Structure>>) to the buffer of `evidence_size` bytes at the guest
+physical address `evidence_addr`, and *returns* the number of bytes written in
+`sbiret.value`.
 
-The caller passes the TVM public key's guest physical address as the first argument
-(`pub_key_addr`). This key will be included in the generated certificate and
-represents the TSM-certified TVM identity.
+`report_data_addr` is the guest physical address of 64 bytes of report data,
+which the TSM reports in the TVM token (see <<TVM Report Data Claim>>).
 
-The third argument (`challenge_data_addr`) is a guest physical address of
-the attestation challenge blob, typically a relying party generated nonce used
-for demonstrating the attestation evidence fresheness.
+If `evidence_size` is 0, the call reads and writes nothing, whatever the two
+addresses are. It then *returns* in `sbiret.value` an upper bound on the size of
+every Evidence that `sbi_covg_get_evidence()` writes for the TVM until the TSM
+certificate chain changes (see <<tsm_certificate>>). A TVM whose call fails with
+`SBI_ERR_INVALID_PARAM` therefore queries the bound again, and calls again with
+a buffer that holds it.
 
-The fourth argument (`cert_format`) is the caller's selected attestation
-certificate format. This must be one of the supported
-`ATTESTATION_CERTIFICATE_*` flag, per the attestation capabilities reported via
-`sbi_covg_get_attcaps`.
+The TVM token contains the values of all measurement registers at one point
+between call entry and return.
 
-All addresses (`pub_key_addr`, `challenge_data_addr` and `cert_addr_out`) must
-be page aligned, and both `pub_key_addr` and `challenge_data_addr` must point to
-confidential memory.
+Both addresses (`report_data_addr` and `evidence_addr`) must be page aligned,
+and `report_data_addr` must point to confidential memory.
 
 [#table_sbi_covg_get_evidence_errors]
 .COVE Guest Get Evidence
@@ -2416,12 +2426,9 @@ confidential memory.
                             This implies an exit to the host, and a subsequent
                             resume of execution.
 | SBI_ERR_INVALID_ADDRESS | One of the addresses provided was invalid.
-| SBI_ERR_INVALID_PARAM   | `pub_key_size`, `cert_size` or `cert_format` was
-                            invalid, or the entire range doesn't span a
+| SBI_ERR_INVALID_PARAM   | `evidence_size` was not 0 and smaller than the
+                            Evidence, or the report data doesn't lie in a
                             `CONFIDENTIAL_MEMORY_REGION`
-| SBI_ERR_BUSY            | The attestation certificate could not be generated
-                            due to some resources being busy. The request may be
-                            retried.
 | SBI_ERR_FAILED          | The operation failed for unknown reasons.
 |===
 
@@ -2491,8 +2498,9 @@ register indexes.
                             This implies an exit to the host, and a subsequent
                             resume of execution.
 | SBI_ERR_INVALID_ADDRESS | `msmt_buf_addr_out` was invalid.
-| SBI_ERR_INVALID_PARAM   | `msmt_buf_size` was invalid, or the entire range
-                            doesn't span a `CONFIDENTIAL_MEMORY_REGION`
+| SBI_ERR_INVALID_PARAM   | `msmt_buf_size` was invalid, `msmt_index` was above
+                            18, or the range doesn't lie in a
+                            `CONFIDENTIAL_MEMORY_REGION`
 | SBI_ERR_FAILED          | The operation failed for unknown reasons.
 |===
 
@@ -2576,19 +2584,6 @@ created with `sbi_covh_add_tvm_memory_region()`. This call must not be made
 after calling
 `sbi_covh_finalize_tvm()`.
 
-This operation is used to extend the initial measurement for a TVM for added
-page contents.
-The operation performs a SHA384 hash extend to the measurement register managed
-by the TSM on the whole page. The GPA at which the page is mapped is also part
-of the
-measurement operation. The measurement process is a state machine, which means
-that the order
-in which measured pages are added to the TVM also affects the attestation
-evidence. The VMM must
-faithfully reproduce the state machine for the measurement process otherwise
-the attestation
-evidence verification by the relying party will fail and the TVM will not be
-considered trustworthy.
 The caller must add pages to a TVM in ascending guest physical order.
 
 | <<sbi_covh_add_tvm_zero_pages, sbi_covh_add_tvm_zero_pages>> | Add a
@@ -2651,6 +2646,10 @@ address space.
 The range to be unmapped must already have been invalidated and fenced, and
 must lie within a
 removable region of the guest's physical address space.
+
+| <<sbi_covh_add_tvm_unmeasured_pages, sbi_covh_add_tvm_unmeasured_pages>> |
+Copies and maps pages like `sbi_covh_add_tvm_measured_pages()`, but does not
+measure their contents.
 
 | sbi_covh_page_relocate                     | Relocate a page for an
 existing mapping for a TVM page. This operation allows the VMM to reassign
@@ -2783,9 +2782,7 @@ reported one.
 
 | <<sbi_covg_get_evidence, sbi_covg_get_evidence>>      | This
 intrinsic is used by a TVM to get an attestation evidence to
-report to a remote relying party. It returns an attestation certificate signed
-by the TSM attestation key, and includes the TVM attestation evidence. The TSM
-attestation key is also included in the reported TSM token.
+report to a remote relying party (see <<Evidence Structure>>).
 
 | <<sbi_covg_retrieve_secret, sbi_covg_retrieve_secret>>      | TVM reads a secret
 available after successful local attestation. TSM writes the secret to the
