@@ -37,6 +37,9 @@ The `sip` entries describe pending interrupts, not a CSR image to
 write back. The TSM-driver must respect each interrupt source's
 semantics and preserve interrupts that become pending while the
 other supervisor domain executes.
+With Sstc enabled and the supervisor timer interrupt delegated to
+HS-mode, `sip.STIP` reflects the comparison of `time` with `stimecmp`
+(see <<dm1-host-timer>>).
 
 The TSM restores the TVM virtual hart's state before SRET and saves
 it after a delegated trap from the TVM. The VHCS resides in confidential
