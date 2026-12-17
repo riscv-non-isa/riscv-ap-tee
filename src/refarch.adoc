@@ -355,6 +355,9 @@ Preserve all other TSM integer registers.
 . Set `mepc` to the TSM entry PC saved in the TSSA and execute MRET
 to HS-mode (`V=0`).
 
+For resumable COVH management calls with Sstc enabled for the OS/VMM,
+`stimecmp` is an implicit input to TSM-enter (see <<dm1-host-timer>>).
+
 [[dm1-tsm-exit]]
 ==== TSM-exit
 
@@ -396,6 +399,7 @@ resume request on a different hart. The TSM-driver uses that hart's
 TSSA for TSM-enter. If the TSM accepts the resume request, it restores
 the suspended operation's execution state.
 
+[[dm1-interrupts]]
 ==== Interrupts and suspension in DM1
 
 *Interrupts handled by the TSM.* An interruptible TSM may enable
@@ -442,15 +446,64 @@ TSM-driver saves the interrupted state and may pend an S-mode interrupt
 so the TSM can save and scrub the TVM state before returning control
 to the OS/VMM. See <<appendix_b>> for interrupt delegation.
 
+The TSM must not suspend `sbi_covh_run_tvm_vcpu()`. When the TSM
+reports a TVM exit to the OS/VMM, the call completes with
+`SBI_SUCCESS` in `sbiret.error`. If the exit is resumable, the
+OS/VMM resumes the vCPU with a new call (see <<sbi_covh_run_tvm_vcpu>>).
+
 During TVM execution, the TSM may check that time does not go backwards.
-With Sstc, the TSM may use the OS/VMM's `stimecmp` setting to guard
-against step attacks. If the TSM needs an earlier timeout, it should
-save the OS/VMM's `stimecmp` and program the earlier value.
+For supervisor timer handling with Sstc, see <<dm1-host-timer>>.
 
 Any NMIs experienced during TSM/TVM execution are always handled by the
 TSM-driver and must cause the TEEs to be destroyed (preventing any loss of
 confidential info via clearing of machine state). The TSM and therefore all
 TVMs are prevented from execution after that point.
+
+[[dm1-host-timer]]
+==== Supervisor timer handling in DM1
+
+This section applies when Sstc is enabled for the OS/VMM.
+
+If the TSM or TSM-driver changes `stimecmp`, the OS/VMM's original
+value must be restored on the same hart before control returns to
+the OS/VMM, whether the call completes or the operation is suspended.
+The state preservation rules in <<appendix_a>> apply.
+
+*TVM execution.* The TSM may use the OS/VMM's `stimecmp` setting to
+guard against step attacks. If the TSM needs an earlier deadline to
+limit how long a TVM vCPU runs, it should program that deadline in
+`stimecmp`. If the timer interrupts the vCPU, the TSM may handle
+the trap and re-enter the TVM without returning to the OS/VMM.
+
+*Resumable COVH management calls.* These calls do not run a TVM vCPU.
+Before each call, the OS/VMM must ensure that the calling hart's
+`stimecmp` holds its deadline or all ones (`-1`) if it has no deadline.
+
+When deciding whether to yield control to the OS/VMM, the TSM must
+honor this deadline and ignore `vstimecmp`. On resume, the applicable
+deadline is the one supplied on the hart issuing the resume request.
+
+The TSM-driver must keep Sstc enabled and the supervisor timer
+interrupt delegated to HS-mode for the duration of the call.
+The TSM-driver and the TSM must leave `stimecmp` unchanged unless
+the TSM also needs its own deadline.
+
+If the TSM programs `stimecmp` for its own use, it must manage both
+deadlines and distinguish its own timeout from the OS/VMM's.
+How the TSM multiplexes the timers is implementation-defined.
+
+At safe points in the <<dm1-suspendible-stage,Suspendible Stage>>, the
+TSM must check whether the OS/VMM's deadline has expired. When
+`stimecmp` holds that deadline, the TSM can poll `sip.STIP` without
+enabling timer interrupts. If `stimecmp` holds a different deadline,
+the TSM must not rely on `sip.STIP` alone to determine whether the
+OS/VMM's deadline has expired.
+
+On expiry of the OS/VMM's deadline, the TSM may suspend the operation
+or complete it as specified in <<dm1-interrupts>>.
+
+NOTE: A change in the timer comparison need not be reflected in
+`sip.STIP` immediately (see <<SSTC>>).
 
 === TSM and TVM Isolation
 
