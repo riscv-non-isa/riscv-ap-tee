@@ -21,7 +21,7 @@ of the suspended operation's context.
 | State | HSSA (OS/VMM) | TSSA (TSM)
 | Integer registers
 | Restore all except the SBI result registers (see <<dm1-tsm-exit>>).
-| Restore all except the request registers (see <<dm1-tsm-enter>>).
+| Restore all except those listed in <<dm1-entry-registers>>.
 | `sstatus`, `stvec`, `sie`, `scounteren`, `sscratch`, `satp`, `senvcfg`, `scontext`
 | Save at TSM-enter and restore on return to the OS/VMM.
 | Save at TSM-exit and restore at TSM-enter.
@@ -37,6 +37,8 @@ The `sip` entries describe pending interrupts, not a CSR image to
 write back. The TSM-driver must respect each interrupt source's
 semantics and preserve interrupts that become pending while the
 other supervisor domain executes.
+With Sstc enabled, `sip.STIP` reflects the timer comparison (see
+<<dm1-host-timer>>).
 
 The TSM restores the TVM virtual hart's state before SRET and saves
 it after a delegated trap from the TVM. The VHCS resides in confidential

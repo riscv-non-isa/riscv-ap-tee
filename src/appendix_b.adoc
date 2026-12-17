@@ -12,8 +12,9 @@ interruptible and non-preemptable TSM.
 | 1          | 2              | Reserved    | */M(TSM-driver)
 | 1          | 3              | Machine software interrupt  |"
 | 1          | 4              | Reserved    |"
-| 1          | 5              | Supervisor timer interrupt  | VU(TVM)/VS
-(TVM); VU (TVM)/VS(TVM); U(TSM)/HS(TSM); HS(TSM)/M(TSM-driver)
+| 1          | 5              | Supervisor timer interrupt  | HS(TSM)
+if delegated to HS-mode; otherwise M(TSM-driver).
+For polling in HS-mode, see <<dm1-host-timer>>.
 | 1          | 6              | Reserved                | */M(TSM-driver)
 | 1          | 7              | Machine timer interrupt |"
 | 1          | 8              | Reserved                |"

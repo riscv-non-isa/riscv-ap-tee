@@ -348,20 +348,58 @@ instruction following the ECALL as the OS/VMM return PC.
 . Mark the request active for this TSM on this hart. Activate the
 target supervisor domain and restore the TSM context from the TSSA.
 . Copy the OS/VMM's `a0` through `a7` unchanged to the TSM.
-Registers `a0` through `a5` hold the function arguments, `a6` holds
-the <<cove-fid,CoVE FID>> with the target SDID bits intact, and
-`a7` holds the COVH or COVI EID.
-Preserve all other TSM integer registers.
+Set `t0` to the entry attributes for this request (see
+<<dm1-entry-registers>>). Preserve all other TSM integer registers.
 . Set `mepc` to the TSM entry PC saved in the TSSA and execute MRET
 to HS-mode (`V=0`).
 
+[[dm1-entry-registers]]
+.TSM-enter registers
+[cols="1,3,2",options="header"]
+|===
+| Register | Contents | Source
+| `a0` to `a5` | Function arguments | OS/VMM
+| `a6` | <<cove-fid,CoVE FID>> with the target SDID bits intact | OS/VMM
+| `a7` | COVH or COVI EID | OS/VMM
+| `t0` | Entry attributes (`entry_attrs`, see <<dm1-entry-attrs>>) | TSM-driver
+|===
+
+The TSM-driver must set the XLEN-bit `entry_attrs` on every TSM-enter,
+including each resume request. The TSM's interrupt enables come from
+its TSSA.
+
+[[dm1-entry-attrs]]
+.TSM-enter attributes (`t0`)
+[cols="1,2,5",options="header"]
+|===
+| Bits | Name | Description
+| 5 | `HOST_STIE` | Value of `sie.STIE` on the calling hart when the
+OS/VMM executed the ECALL (see <<dm1-host-timer>>).
+| All others | Reserved | The TSM-driver must write zero. The TSM must
+ignore these bits.
+|===
+
 [[dm1-tsm-exit]]
 ==== TSM-exit
+
+The TSM-driver must identify the calling TSM instance from the active
+supervisor domain on the calling hart.
 
 The TSM-driver may accept `sbi_covt_ready()` only as the final step
 of initialization and at most once per TSM instance on each hart.
 It may accept `sbi_covt_return()` only from the TSM instance handling
 the active OS/VMM request on the calling hart.
+
+.CoVT ECALL inputs
+[cols="3,2,2,2,2",options="header"]
+|===
+| Function | `a0` | `a1` | `a6` | `a7`
+| `sbi_covt_ready()` | Unused | Unused | READY FID | CoVT EID
+| `sbi_covt_return()` | `error` for the OS/VMM | `value` for the OS/VMM | RETURN FID | CoVT EID
+|===
+
+The TSM-driver must ignore unused argument registers. Neither call
+takes `t0` as an input.
 
 *Rejected CoVT call.* The TSM-driver must return to the instruction
 following the CoVT ECALL with an SBI error in `a0`. It must preserve
@@ -396,6 +434,7 @@ resume request on a different hart. The TSM-driver uses that hart's
 TSSA for TSM-enter. If the TSM accepts the resume request, it restores
 the suspended operation's execution state.
 
+[[dm1-interrupts]]
 ==== Interrupts and suspension in DM1
 
 *Interrupts handled by the TSM.* An interruptible TSM may enable
@@ -451,6 +490,38 @@ Any NMIs experienced during TSM/TVM execution are always handled by the
 TSM-driver and must cause the TEEs to be destroyed (preventing any loss of
 confidential info via clearing of machine state). The TSM and therefore all
 TVMs are prevented from execution after that point.
+
+[[dm1-host-timer]]
+==== Host timer during a resumable COVH call
+
+These rules apply to resumable COVH management calls when Sstc
+is enabled for the OS/VMM.
+
+The TSM-driver must keep Sstc enabled and the supervisor timer
+interrupt delegated to HS-mode for the duration of the call.
+On resume, the TSM must use the OS/VMM timer and `HOST_STIE` of the
+hart issuing the resume request, even if the operation was suspended
+on another hart.
+
+Unless the TSM multiplexes timers as described below, the TSM-driver
+and the TSM must leave the OS/VMM's `stimecmp` unchanged. The TSM can
+then poll `sip.STIP` without enabling timer interrupts in the TSM.
+
+* If `HOST_STIE` is set, the TSM must check for a pending OS/VMM timer
+interrupt at safe points in the <<dm1-suspendible-stage,Suspendible Stage>>.
+If the interrupt is pending, the rules in <<dm1-interrupts>> apply.
+* If `HOST_STIE` is clear, `sip.STIP` may still be set. The TSM must
+not suspend the operation solely because the OS/VMM timer expired.
+
+If the TSM needs its own timer, it may multiplex the two timers in
+an implementation-defined manner. The TSM must distinguish its own
+timeout from the OS/VMM's and apply the rules above to the OS/VMM
+timer. The TSM-driver must ensure that the OS/VMM's `stimecmp` is
+saved before it is changed and restored before control returns to
+the OS/VMM, whether the operation completes or is suspended.
+
+NOTE: A change in the timer comparison need not be reflected in
+`sip.STIP` immediately (see <<SSTC>>).
 
 === TSM and TVM Isolation
 
