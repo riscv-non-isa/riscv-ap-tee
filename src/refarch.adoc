@@ -256,207 +256,272 @@ state, memory assignment tracking structures and additional global data for
 TSM management. The TSM-data-region is confidential memory that is apriori
 access-control-restricted by the TSM-driver to allow only the TSM to access
 this memory. The per-hart TSM state is used to start TSM execution from a
-known-good state for security routines invoked by the OS/VMM. The per-hart
-TSM state should be stored in confidential memory in TSM Hart Control Structures
-(THCS, see <<appendix_a>>) which is initialized as part of the TSM memory
-initialization. The THCS structure definition is part of the COVH ABI and may
-be extended by an implementation, with the minimum state shown in the
-structure. Isolating and establishing the execution state of the TSM is the
-responsibility of the TSM-driver. Saving and restoring the execution
-state of the TSM (for interrupted routines) is performed by the TSM. The
-operating modes of the TSM are described in <<TSM operation and properties>>.
-Saving and restoring the TVM execution state in the TVM virtual-harts (called
-the VHCS) is the responsibility of the TSM and is held in confidential memory
+known-good state for security routines invoked by the OS/VMM.
+
+The TSM-driver must establish and isolate the TSM's entry context on
+each hart. The TSM Hart Control Structure (THCS) in <<appendix_a>>
+describes the architectural state that the TSM-driver must preserve.
+The THCS layout and storage are implementation-defined. The TSM-driver
+must protect the saved state against unauthorized access and modification.
+The TSM maintains the execution state of suspended operations separately.
+
+The TSM saves and restores each TVM virtual hart's execution state
+using a Virtual Hart Control Structure (VHCS) in confidential memory
 assigned to the TVM by the VMM.
 
 === TSM operation and properties
 
-The TSM implements COVH APIs that are invoked by the OS/VMM, e.g., by the VMM to
-grant a TVM a confidential memory page and setup G-stage mapping, activate a
-TVM virtual hart on a physical hart etc.
-The TSM security routines are invoked by the OS/VMM via an ECALL with
-the service call specified via registers. These service calls trap to the
-TSM-driver. The TSM-driver switches hart state to the TSM context by
-loading the hart's TSM execution state from the THCS.tssa and then returns
-via an MRET to the TSM. The TSM executes the security routine requested
-(where the TSM enforces the security properties) and may either return to
-the OS/VMM via an ECALL to the TSM-driver (TEERET with reason), or may use
-an SRET to return/enter into a TVM. On a subsequent TVM synchronous or
-asynchronous trap (due to ECALLs or any exception/interrupt) from a TVM,
-the TSM handles the cases delegated to it by the TSM-driver (via mideleg and
-medeleg).
-The TSM saves the TVM state and invokes the TSM-driver via an ECALL (TEERET
-with reason) to initiate the return of execution control to the OS/VMM if
-required. The TSM-driver restores the context for the OS/VMM via the
-per-hart control sub-structure THCS.hssa (See <<appendix_a>>).
-<<dep_conversion>> shows this canonical flow.
+In deployment model 1 (DM1), a COVH or COVI ECALL from the OS/VMM
+traps to the TSM-driver in the root domain security manager (RDSM).
+The TSM-driver and the TSM exchange requests and results through
+two control transfers:
 
-Beyond the basic operation described above, the following different
-operational models of the TSM may be supported by an implementation.
-Interruptible TSM implementations must run TSM-driver and TSM in different
-processor privileged modes.
+* *TSM-enter* (M-mode to HS-mode): The TSM-driver delivers a request
+in registers and executes MRET to the TSM's saved entry PC.
+* *TSM-exit* (HS-mode to M-mode): The TSM-driver accepts a CoVT ECALL
+from the TSM. The TSM calls `sbi_covt_ready()` to complete initialization
+on a hart and `sbi_covt_return()` to report a result. The subsequent
+MRET to the OS/VMM is a separate transfer.
 
-* *Uninterruptible* *TSM* - In this model, the TSM security routines are
-executed in an uninterruptible manner for S-mode interrupts (M-mode
-interrupts are not inhibited). This implies that the TSM execution always
-starts from a fixed initial state of the TSM harts and completes the
-execution with either a TEERET to return control to the OS/VMM or via an
-SRET to enter into a TVM (where the execution may be interruptible again).
+An asynchronous trap to M-mode is not a TSM-exit. Similarly, a trap from
+a TVM to the TSM is not a TSM-enter. The TSM may handle a delegated trap
+and re-enter the TVM with SRET, or save the TVM state and report the exit
+to the OS/VMM.
 
-* *Interruptible TSM with no re-entrancy* - In this model, after the
-initial entry to the TSM with S-mode interrupts disabled, the TSM enables
-interrupts during execution of the TSM security routines. The TSM may
-install its interrupt handlers at this entry (or may be installed via the
-TEECALL flow as shown below). On an S-mode interrupt, the TSM hart context
-is saved by the TSM and keeps the interrupt pending. The TSM may then
-TEERET to the host OS/VMM with explicit information about the interruption
-provided via the pending interrupt to the OS/VMM. The TSM-driver supports a
-TEERESUME ECALL which enables the TSM to enforce that the resumption of the
-interrupted TSM security routine is initiated by the OS/VMM on the same
-hart. The TSM hart context restore is enforced by the TSM to allow for the
-resumed TSM security routine operation to complete. Intermediate
-state of the operation must be saved and restored by the TSM for such
-flows. **__This specification primarily describes the operation of the TSM
-in this mode of operation.__**
+This section describes two TSM operating models:
 
-* *Interruptible and re-entrant TSM* - In this model, similar to the
-previous case, the TSM security routines are executed in an interruptible
-manner, but are also allowed to be re-entrant. This requires support for
-trusted thread contexts managed by the TSM. A TSM security routine invoked
-by the OS/VMM is executed in the context of a specific TSM thread context
-(a stack structure may also be used). On an interruption of that routine
-using a TSM thread context, the TSM saves the TSM execution context for the
-TSM thread and returns control to the OS/VMM via a TEERET. The OS/VMM can
-handle the interrupt and may resume that TSM thread or may invoke another
-TSM security routine on a different (non-busy) thread context (and on a
-different hart). This model of TSM operation requires additional
-concurrency controls on internal data structures and per-TVM global data
-structures (such as the G-stage page table structures).
+* *Uninterruptible TSM.* S-mode interrupts do not interrupt TSM
+routines. This restriction does not mask M-mode interrupts or prevent
+interrupts during TVM execution.
+* *Interruptible TSM with no re-entrancy.* The TSM may take S-mode
+interrupts or poll for pending interrupts. While an OS/VMM request
+is active on a hart, the TSM-driver must not deliver another OS/VMM
+request on that hart.
+While an operation is suspended, the TSM may service other requests
+provided it preserves the suspended operation's state.
+
+The remainder of this section focuses on the second model. An
+interruptible TSM and its TSM-driver must run at different privilege
+levels.
+
+[[dm1-transfers]]
+==== DM1 control transfers
 
 [caption="Figure {counter:image}: ", reftext="Figure {image}"]
-[title= "TSM operation: Interruptible and non-reentrant TSM model according to the deployment model 1."]
-image::img_3.png[]
+[title="DM1 control transfers between the OS/VMM, TSM-driver, TSM and TVM"]
+image::dm1-control-transfers.svg[DM1 control transfers,align=center]
 
-A TSM entry triggered by an ECALL (with CoVE extension type) by the OS/VMM
-leads to the following context-switch to the TSM (performed by the
-TSM-driver):
+The TSM-driver must verify that the OS/VMM is authorized to call the
+target supervisor domain. If authorization fails, it must return an
+SBI error to the OS/VMM without entering the TSM.
 
-The initial state of the TSM will be to start with a fixed reset value for
-the registers that are restored on resumed security operations.
+The TSM-driver switches supervisor domains using `mmpt` (see <<RVISD>>).
+On each hart, the HSSA holds the OS/VMM context. The TSM-driver must
+maintain a distinct TSSA for each TSM instance that can execute on
+that hart.
 
-*ECALL (* *TEECALL* */ TEERESUME* *)* *pseudocode - implemented by the
-TSM-driver*
+For both contexts, the TSM-driver must preserve the integer registers
+except as specified in <<dm1-tsm-enter>> and <<dm1-tsm-exit>>. It
+must also preserve the following CSRs where implemented: `sstatus`,
+`stvec`, `sie`, `scounteren`, `sscratch`, `satp`, `senvcfg` and `scontext`.
+At TSM-enter, the TSM-driver must also preserve any OS/VMM state
+that a trap to HS-mode could overwrite before the TSM can save it.
+The TSM-driver must preserve pending interrupts in `sip` according
+to the semantics of each interrupt source (see <<appendix_a>>).
 
-* If trap is a synchronous trap due to TEECALL/ TEERESUME then activate
-confidential supervisor domain for the hart via M-mode `mmpt` CSR (See
-Supervisor Domains specification <<RVISD>> for CSR definition)
-* Locate the per-hart THCS (located within TSM-driver memory data region)
-* Save operating VMM csr context into the THCS.hssa (Hart Supervisor State
-Area) fields: sstatus, stvec, scounteren, sscratch, satp (and other x
-state other than a0, a1 - see <<appendix_a>>). Note that
-any v/f register state must be saved by the caller.
-* Save THCS.hssa.pc as mepc+4 to ensure that a subsequent resumption
-happens from the pc past the TEECALL
-* Establish the TSM operating context from the THCS.tssa (TSM Supervisor
-State Area) fields (See <<appendix_a>>)
-* Set scause to indicate TEECALL
-* Disable interrupts via sie=0.
-  ** For a preemptable TSM, interrupts do not stay disabled - the TSM may
-enable interrupts and so S/M-mode interrupts may occur while executing in
-the TSM. S-mode interrupts will cause the TSM to save state and TEERET.
-* MRET to resume execution in TSM at THCS.tssa.stvec
+For each COVH, COVI or COVG function, the TSM must ensure that any
+synchronization required by that function completes on all affected
+harts or virtual harts.
 
-*ECALL (synchronous explicit TEERET) OR Asynchronous M-mode trap pseudocode
-- implemented by TSM-driver*
+[[dm1-tsm-enter]]
+==== TSM-enter
 
-* Locate the per-hart THCS (located within TSM-driver memory data region)
-* If Asynchronous M-mode trap:
-  ** Handle M-mode trap
-  ** If required, pend an S-mode interrupt to the TSM and SRET
-* _Implementation Note -_ _The TSM-driver does not need to keep state of
-the TSM being interrupted as, on an interrupt the TSM can enforce:_
-  ** _If it was preemptable but not-reentrant that the next invocation on
-that hart is a TEERESUME with identical parameters as the interrupted
-security routine._
-  ** _If the TSM was preemptable and re-entrant then the TSM would accept
-both TEERESUME and TEECALL as subsequent invocations (as long as TSM
-threads are available)._
-* Restore the OS/VMM state saved on transition to the TSM: sstatus, stvec,
-scounteren, sscratch, satp and x registers (other than a0, a1). Note that
-any v/f register state must be restored by the caller.
-* TSM-driver passes TSM/TVM-specified register contents to the OS/VMM to
-return status from TEERET (TSM sets a0, a1 registers always - other
-registers may be selected by the TVM)
-* Enable hosting supervisor domain on hart (via Supervisor Domains <<RVISD>>
-M-mode CSR `mmpt` to disable non-TCB accesses to confidential memory.)
-* MRET to resume execution in OS/VMM at mepc set to THCS.hssa.pc
-(THCS.hssa.pc adjusted to refer to opcode after the ECALL that triggered
-the TEECALL / TEERESUME)
+New requests and requests to resume a suspended operation use the
+same entry path.
 
-The TSM-driver is stateless across TEECALL invocations, however a security
-routine invoked in the TSM via a TEECALL may be interrupted and must be resumed
-via a TEERESUME, i.e., _the TSM is preemptable but non-reentrant_. These
-properties are enforced by the TSM-driver, and other models described above
-may be implemented. The TSM does not perform any dynamic resource
-management, scheduling, or interrupt handling of its own. The TSM is not
-expected
-to issue IPIs itself; the TSM must track if appropriate IPIs are issued by the
-host OS/VMM to track that the required security checks are performed on each
-physical hart (or virtual hart context) as required by specific COVH/G flows.
+To deliver a COVH or COVI request, the TSM-driver must:
 
-When the TSM is entered via the TSM-driver (as part of the ECALL [TEECALL]
-- MRET), the TSM starts with sstatus.sie set to 0, i.e., interrupts disabled.
-The sstatus.sie does not affect HS interrupts from being seen when mode =
-U/VS/VU. The OS/VMM sip and sie will be saved by the TSM in the HSSA and
-will retain the state as it existed when the host OS/VMM invoked the TSM.
-The TSM may establish the execution context and re-enable interrupts
-(sstatus.sie set to 1).
+. Verify that the target TSM is ready on the calling hart. If not,
+return an SBI error to the OS/VMM without entering the TSM.
+. Save the OS/VMM context in the HSSA. Record the address of the
+instruction following the ECALL as the OS/VMM return PC.
+. Mark the request active for this TSM on this hart. Activate the
+target supervisor domain and restore the TSM context from the TSSA.
+. Copy the OS/VMM's `a0` through `a7` unchanged to the TSM.
+Set `t0` to the entry attributes for this request (see
+<<dm1-entry-registers>>). Preserve all other TSM integer registers.
+. Set `mepc` to the TSM entry PC saved in the TSSA and execute MRET
+to HS-mode (`V=0`).
 
-If an M-mode interrupt occurs while the hart is operating in the TSM or any
-TVM, the control always goes to the TSM-driver handler, which can handle
-it, or if the event must be reported to the untrusted OS/VMM, they are
-pended as S-mode interrupts to the TSM which must save its execution
-context and return control to the OS/VMM via a TEERET.
+[[dm1-entry-registers]]
+.TSM-enter registers
+[cols="1,3,2",options="header"]
+|===
+| Register | Contents | Source
+| `a0` to `a5` | Function arguments | OS/VMM
+| `a6` | <<cove-fid,CoVE FID>> with the target SDID bits intact | OS/VMM
+| `a7` | COVH or COVI EID | OS/VMM
+| `t0` | Entry attributes (`entry_attrs`, see <<dm1-entry-attrs>>) | TSM-driver
+|===
 
-If an S-mode interrupt occurs while the hart is operating in the TSM
-(HS-mode), it should preempt out and return to the OS/VMM using TEERET.
-The TSM may take certain actions on S-mode interrupts - for example, saving
-status of a host security routine, and/or change the status of TVMs. The
-TSM is however not expected to retire the S-mode interrupt but keep the
-event pending so they are taken when control returns to the OS/VMM via the
-TEERET.
+The TSM-driver must set the XLEN-bit `entry_attrs` on every TSM-enter,
+including each resume request. The TSM's interrupt enables come from
+its TSSA.
 
-If a S-mode interrupt occurs in U, VU or VS - external, timer, or software
-- then that causes the trap handler in TSM to be invoked. In response to
-trap delivery, the TSM saves the TVM virtual-hart state and returns to the
-OS/VMM via a TEERET ECALL. As part of return to the OS/VMM, the sstatus of
-OS/VMM is restored and when the OS starts executing the pending interrupt -
-external, timer, or software - may or may not be taken depending on the OS
-sstatus.sie. Under these circumstances the saving of the TVM state is the
-TSM responsibility.
+[[dm1-entry-attrs]]
+.TSM-enter attributes (`t0`)
+[cols="1,2,5",options="header"]
+|===
+| Bits | Name | Description
+| 5 | `HOST_STIE` | Value of `sie.STIE` on the calling hart when the
+OS/VMM executed the ECALL (see <<dm1-host-timer>>).
+| All others | Reserved | The TSM-driver must write zero. The TSM must
+ignore these bits.
+|===
 
-When TVM is executing, hideleg will only delegate VS-mode external
-interrupt, VS-mode software interrupt, and VS-mode timer interrupts to the TVM.
-S-mode Software/Timer/External interrupts are delegated to the TSM (with the
-behavior described above). _All other interrupts_ , M-mode
-Software/Timer/External, bus error, high temp, RAS etc. are not delegated and
-delivered to the TSM-driver. Under these circumstances, the saving of the
-state is the TSM-driver responsibility. Also since scrubbing the TVM state
-is the TSM responsibility, the TSM-driver may pend an S-mode interrupt to
-the TSM to allow cleanup on such events. See <<appendix_b>> for a table of
-interrupt causes and handling requirements.
+[[dm1-tsm-exit]]
+==== TSM-exit
 
-The TSM may not need to program stimecmp on its own, though it may verify
-that time is not going back for a TVM. If the TSM needs to start a timer,
-it should context switch the stimecmp CSR and replace it with its timeout
-value if it's later than the timer it wants to start. The TSM may still
-want to be aware of the value programmed into stimecmp to guard against
-step attacks on TVMs.
+The TSM-driver must identify the calling TSM instance from the active
+supervisor domain on the calling hart.
+
+The TSM-driver may accept `sbi_covt_ready()` only as the final step
+of initialization and at most once per TSM instance on each hart.
+It may accept `sbi_covt_return()` only from the TSM instance handling
+the active OS/VMM request on the calling hart.
+
+.CoVT ECALL inputs
+[cols="3,2,2,2,2",options="header"]
+|===
+| Function | `a0` | `a1` | `a6` | `a7`
+| `sbi_covt_ready()` | Unused | Unused | READY FID | CoVT EID
+| `sbi_covt_return()` | `error` for the OS/VMM | `value` for the OS/VMM | RETURN FID | CoVT EID
+|===
+
+The TSM-driver must ignore unused argument registers. Neither call
+takes `t0` as an input.
+
+*Rejected CoVT call.* The TSM-driver must return to the instruction
+following the CoVT ECALL with an SBI error in `a0`. It must preserve
+all TSM integer registers except `a0` and `a1` (see <<SBI>>).
+Rejection does not cause a TSM-exit, update the saved
+entry context or complete an OS/VMM request. If the TSM attempted
+to report a suspension, the operation remains active.
+
+*Accepted CoVT call.* The TSM-driver must save the TSM context in
+the TSSA and record the address of the instruction following the CoVT
+ECALL as the next TSM entry PC. Neither function returns an SBI
+result to the TSM. On the next TSM-enter, `a7` holds the COVH or COVI
+EID of the new request instead of the CoVT EID.
+
+After accepting `sbi_covt_ready()`, the TSM-driver must mark the TSM
+ready for its first request on this hart. No OS/VMM request completes.
+
+After accepting `sbi_covt_return(error, value)`, the TSM-driver must:
+
+. Save `error` and `value` from `a0` and `a1`, complete the active
+request and mark the TSM ready on this hart.
+. Activate the hosting supervisor domain.
+. Restore the OS/VMM context from the HSSA. Return `error` in `a0`
+and `value` in `a1`, preserving all other OS/VMM integer registers.
+. Set `mepc` to the OS/VMM return PC saved in the HSSA and execute
+MRET to HS-mode (`V=0`).
+
+If the TSM reports an incomplete operation, suspension takes effect
+only when the TSM-driver accepts `sbi_covt_return()`. This ends the
+current request on the calling hart. The OS/VMM may issue a
+resume request on a different hart. The TSM-driver uses that hart's
+TSSA for TSM-enter. If the TSM accepts the resume request, it restores
+the suspended operation's execution state.
+
+[[dm1-interrupts]]
+==== Interrupts and suspension in DM1
+
+*Interrupts handled by the TSM.* An interruptible TSM may enable
+S-mode interrupts at implementation-defined points. For example,
+the TSM may handle an IPI from another hart to invalidate cached
+translations and then continue the interrupted routine without
+returning to the OS/VMM.
+
+If a TSM instance leaves `sstatus.SIE` set at TSM-exit, it must be
+prepared to handle an S-mode interrupt immediately upon its next
+TSM-enter on that hart.
+
+[[dm1-suspendible-stage]]
+*Suspendible Stage.* A TSM routine enters this stage at a safe point
+where it has saved the required trap state, released any locks it
+cannot hold across suspension, and left the affected resources in a
+consistent state. The TSM may suspend a resumable operation only
+during this stage. The routine must leave the stage before taking
+any action that would invalidate these conditions. A long-running
+resumable routine should not defer reaching a safe point indefinitely.
+
+The TSM must maintain resource consistency throughout suspension.
+For example, a page still being reclaimed must not be available for
+reassignment while the reclaim operation is suspended.
+
+*Interrupts intended for the OS/VMM.* A pending interrupt does not
+by itself suspend an operation. When the TSM detects an interrupt
+intended for the OS/VMM during a resumable COVH operation, it has
+two options:
+
+* During the <<dm1-suspendible-stage,Suspendible Stage>>, save the
+state needed to resume the operation and report it as incomplete.
+* Complete the operation and report its final result.
+
+In both cases, the TSM reports the result through `sbi_covt_return()`.
+The TSM must not acknowledge or clear the OS/VMM's interrupt.
+
+*Interrupts during TVM execution.* Clearing `sstatus.SIE` masks S-mode
+interrupts in HS-mode, but not while a TVM runs in VS-mode or VU-mode.
+The TSM delegates only VS-mode software, timer and external interrupts
+to the TVM via `hideleg`. The TSM handles
+S-mode interrupts. For M-mode interrupts and platform errors, the
+TSM-driver saves the interrupted state and may pend an S-mode interrupt
+so the TSM can save and scrub the TVM state before returning control
+to the OS/VMM. See <<appendix_b>> for interrupt delegation.
+
+During TVM execution, the TSM may check that time does not go backwards.
+With Sstc, the TSM may use the OS/VMM's `stimecmp` setting to guard
+against step attacks. If the TSM needs an earlier timeout, it should
+save the OS/VMM's `stimecmp` and program the earlier value.
 
 Any NMIs experienced during TSM/TVM execution are always handled by the
 TSM-driver and must cause the TEEs to be destroyed (preventing any loss of
 confidential info via clearing of machine state). The TSM and therefore all
 TVMs are prevented from execution after that point.
+
+[[dm1-host-timer]]
+==== Host timer during a resumable COVH call
+
+These rules apply to resumable COVH management calls when Sstc
+is enabled for the OS/VMM.
+
+The TSM-driver must keep Sstc enabled and the supervisor timer
+interrupt delegated to HS-mode for the duration of the call.
+On resume, the TSM must use the OS/VMM timer and `HOST_STIE` of the
+hart issuing the resume request, even if the operation was suspended
+on another hart.
+
+Unless the TSM multiplexes timers as described below, the TSM-driver
+and the TSM must leave the OS/VMM's `stimecmp` unchanged. The TSM can
+then poll `sip.STIP` without enabling timer interrupts in the TSM.
+
+* If `HOST_STIE` is set, the TSM must check for a pending OS/VMM timer
+interrupt at safe points in the <<dm1-suspendible-stage,Suspendible Stage>>.
+If the interrupt is pending, the rules in <<dm1-interrupts>> apply.
+* If `HOST_STIE` is clear, `sip.STIP` may still be set. The TSM must
+not suspend the operation solely because the OS/VMM timer expired.
+
+If the TSM needs its own timer, it may multiplex the two timers in
+an implementation-defined manner. The TSM must distinguish its own
+timeout from the OS/VMM's and apply the rules above to the OS/VMM
+timer. The TSM-driver must ensure that the OS/VMM's `stimecmp` is
+saved before it is changed and restored before control returns to
+the OS/VMM, whether the operation completes or is suspended.
+
+NOTE: A change in the timer comparison need not be reflected in
+`sip.STIP` immediately (see <<SSTC>>).
 
 === TSM and TVM Isolation
 
