@@ -1,56 +1,51 @@
 [[appendix_a]]
 == Appendix A: THCS and VHCS
 
-The TSM Hart Control Structure (THCS) is divided into two sections - the 
-Hart Supervisor State Area (HSSA) and the TSM Supervisor State Area (TSSA). 
-This structure is specified as part of the TEEI as the recommended minimum 
-that the TSM-driver should support to isolate TSM state.
+The TSM Hart Control Structure (THCS) holds the OS/VMM context in the
+Hart Supervisor State Area (HSSA) and the TSM entry context in the
+TSM Supervisor State Area (TSSA). The table specifies the architectural
+state preserved across <<dm1-transfers>>, not a memory layout.
+The TSM maintains the state of suspended operations separately.
 
-VMM-managed hart f/v registers* are expected to be saved/restored by the 
-VMM before a TEECALL, and restored (similar to v/f register management 
-performed by the VMM for ordinary guest VMs). The TSM-driver saves OS/VMM 
-S/HS-mode CSRs and x registers on ECALLs into the HSSA on a TEECALL (per 
-the RISC-V SBI <<SBI>> convention). The TSM-driver initializes TSM S/HS-mode
-CSRs from the TSSA on entry into the TSM (via TEECALL). Per-Hart TSM f/v 
-registers* state is managed (saved/restored) by the TSM in reserved memory 
-for the TSM (hence not shown below).
+Except for the outputs specified by the SBI function, the TSM must
+preserve all OS/VMM architectural state that it modifies and that the
+TSM-driver does not save and restore. This includes floating-point
+and vector state and CSRs such as `vsatp`. The TSM must restore this
+state on the same hart before calling `sbi_covt_return()`, whether the
+operation completes or is suspended. Any memory used to save this
+state must be reserved for the TSM. Saved OS/VMM state is not part
+of the suspended operation's context.
 
+[cols="2,3,3",options="header"]
 |===
-| *HSSA (* **__TBD - specify initial values of TSSA state__** *)*   |
-| *CSR*           | *Description*
-| sstatus         | Saved/Restored by TSM-driver
-| stvec           | Saved/Restored by TSM-driver
-| sip             | Saved/Restored by TSM-driver
-| sie             | Saved/Restored by TSM-driver
-| scounteren      | Saved/Restored by TSM-driver
-| sscratch        | Saved/Restored by TSM-driver
-| satp            | Saved/Restored by TSM-driver
-| senvcfg         | Saved/Restored by TSM-driver
-| scontext        | Saved/Restored by TSM-driver
-| mepc            | Saved/Restored by TSM-driver. Value of the mepc 
-saved during TEECALL in order to restore during TEERET flow
-| *TSSA*          |
-| CSR             | Description
-| sstatus         | Initialized/Restored by TSM-driver
-| stvec           | Initialized/Restored by TSM-driver
-| sip             | Initialized/Restored by TSM-driver
-| sie             | Initialized/Restored by TSM-driver
-| scounteren      | Initialized/Restored by TSM-driver
-| sscratch        | Initialized/Restored by TSM-driver
-| satp            | Initialized/Restored by TSM-driver
-| senvcfg         | Initialized/Restored by TSM-driver
-| scontext        | Initialized/Restored by TSM-driver
-| mepc            | Initialized/Saved/Restored by TSM-driver to specify 
-TSM entrypoint during TEECALL/TEERESUME
-| interrupted     | Set/Cleared by TSM-driver. Boolean flag
+| State | HSSA (OS/VMM) | TSSA (TSM)
+| Integer registers
+| Restore all except the SBI result registers (see <<dm1-tsm-exit>>).
+| Restore all except the request registers (see <<dm1-tsm-enter>>).
+| `sstatus`, `stvec`, `sie`, `scounteren`, `sscratch`, `satp`, `senvcfg`, `scontext`
+| Save at TSM-enter and restore on return to the OS/VMM.
+| Save at TSM-exit and restore at TSM-enter.
+| `sip`
+| Pending OS/VMM interrupts (see below).
+| Pending TSM interrupts (see below).
+| `mepc`
+| Address of the instruction following the OS/VMM's ECALL.
+| Address of the instruction following the CoVT ECALL.
 |===
 
-*TVM per-hart state x/v/f is saved/restored by the TSM* (prior to SRET and 
-post delegated-trap into the TSM from the TVM) and uses the dynamic memory 
-assigned to the TEE VM. The control structure for the TVM virtual hart is 
-shown as the VHCS below. These guest control CSRs are restored by the TSM 
-when a TVM virtual hart is being entered and is configured on the required 
-state of that TVM.
+The `sip` entries describe pending interrupts, not a CSR image to
+write back. The TSM-driver must respect each interrupt source's
+semantics and preserve interrupts that become pending while the
+other supervisor domain executes.
+With Sstc enabled and the supervisor timer interrupt delegated to
+HS-mode, `sip.STIP` reflects the comparison of `time` with `stimecmp`
+(see <<dm1-host-timer>>).
+
+The TSM restores the TVM virtual hart's state before SRET and saves
+it after a delegated trap from the TVM. The VHCS resides in confidential
+memory assigned to the TVM. The table below omits the `vs*` CSRs
+and the integer, floating-point and vector registers that the TSM
+maintains for each virtual hart.
 
 Virtual Hart Control Structure (VHCS)
 
@@ -77,11 +72,7 @@ translation. Hart register is programmed by TSM to activate at TVM entry
 via SRET
 |===
 
-[NOTE]
-====
-The values htval and htinst are cleared by TSM on TEECALL and masked (to
-clear page offset) by the TSM on a TEERET when reporting a guest page
-fault_The vs* and x/v/f registers are not listed here but are maintained by
-the TSM per virtual hart for TVMs.
-====
+When reporting a TVM exit, the TSM must provide only the exit
+information specified by <<sbi_covh_run_tvm_vcpu>> and
+<<table_tsm_csr_updates_in_nacl>>.
 

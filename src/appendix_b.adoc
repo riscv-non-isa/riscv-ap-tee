@@ -12,10 +12,12 @@ interruptible and non-preemptable TSM.
 | 1          | 2              | Reserved    | */M(TSM-driver)
 | 1          | 3              | Machine software interrupt  |"
 | 1          | 4              | Reserved    |"
-| 1          | 5              | Supervisor timer interrupt  | VU(TVM)/VS
-(TVM); VU (TVM)/VS(TVM); U(TSM)/HS(TSM); HS(TSM)/M(TSM-driver)
-| 1          | 6              | Reserved                | */M(TSM-driver)
-| 1          | 7              | Machine timer interrupt |"
+| 1          | 5              | Supervisor timer interrupt  | HS(TSM) if
+`mideleg[5]` is set; otherwise M(TSM-driver). See <<dm1-host-timer>>.
+| 1          | 6              | Virtual supervisor timer interrupt | VS(TVM)
+when delegated via `hideleg[6]`; otherwise HS(TSM). When delivered
+to VS-mode, the interrupt code in `vscause` is 5.
+| 1          | 7              | Machine timer interrupt | */M(TSM-driver)
 | 1          | 8              | Reserved                |"
 | 1          | 9              | Supervisor external interrupt | VU(TVM)/VS
 (TVM); VU(TVM)/VS(TVM); U(TSM)/HS(TSM); HS(TSM)/M(TSM-driver)
