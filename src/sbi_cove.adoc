@@ -3,14 +3,18 @@
 [[sbi_tee]]
 == Confidential VM Extension (CoVE) SBI extension proposal
 This section describes the normative Confidential VM Extension (CoVE) SBI
-extension. This specification introduces four new extensions:
+extension. This specification introduces five new extensions:
 
 * Supervisor Domains Enumeration Extension (EXT_SUPD)
+* CoVE TSM Extension (EXT_COVT)
 * CoVE Host Extension (EXT_COVH)
 * CoVE Interrupt Extension (EXT_COVI)
 * CoVE Guest Extension (EXT_COVG)
 
 === CoVE FID namespaces
+
+The FID format in this section applies to COVH, COVI and COVG.
+The <<sbi_covt,CoVE TSM Extension>> uses SBI FIDs without an SDID.
 
 Implementations may support more than one confidential supervisor domain. In
 order to support that scenario, as shown in <<cove-fid>>, the most significant 6
@@ -22,7 +26,7 @@ future use. `a6` bits [0..15] are used by the host to specify the CoVE functions
 as allocated in <<table_cove_fid_namespaces>>.
 
 [caption="CoVE FID: "]
-[title="Format of register a6 for CoVE SBI Extension"]
+[title="Format of register a6 for COVH, COVI and COVG"]
 [id=cove-fid]
 [wavedrom, ,svg]
 ....
@@ -33,10 +37,9 @@ as allocated in <<table_cove_fid_namespaces>>.
 ], config:{lanes: 1, hspace:1024}}
 ....
 
-Other future specifications (e.g., CoVE-IO) may need to extend one of the three
-CoVE SBI extensions with domain specific functions. In order to support that
-requirement each one of the CoVE extensions SBI function IDs (`FID`) in the
-available 64K range is split into separate namespaces.
+Each of COVH, COVI and COVG divides its 16-bit FID space into
+namespaces so that other specifications (e.g., CoVE-IO) can define
+additional functions.
 
 The main CoVE specification uses SBI's function identifiers (FIDs) from 0 to
 1023 (inclusive), and other specifications can extend the CoVE SBI by reserving
@@ -92,6 +95,10 @@ supervisor domains that may support CoVE. The next step is to probe for EXT_COVH
 extension, and then calling `sbi_covh_get_tsm_info()` to get information about
 the current status of the TSM. The TSM must be in `TSM_READY` in order to
 process further ECALLs.
+
+In DM1, the OS/VMM can also discover which COVH management functions
+support <<covh-resumable,resumable operations>>. The OS/VMM must
+explicitly enable this feature before the TSM can suspend an operation.
 
 ===== TVM creation
 A TVM might be created in two ways:
@@ -279,9 +286,9 @@ when it has the read permission.
 | *CSRs*     | *TSM* | *Host* | *Purpose*
 | htinst     |  W    |  R     | TSM writes the faulting instruction into htinst
                                 to allow the host to emulate the MMIO.
-| htval      |  W    |  R     | In case of a guest page-fault, TSM writes the
-                                guest's physical address that faulted into
-                                htval CSR.
+| htval      |  W    |  R     | Guest physical address bits used to report
+                                a guest page fault (see
+                                <<guest-page-fault-reporting>>).
 | htimedelta |  W    |  R     | TSM writes the guest htimedelta in this CSR.
                                 This is to allow a host to schedule an internal
                                 software timer for the guest to keep the timer
@@ -370,6 +377,21 @@ CSR. The host can then examine the NACL shared memory if needed to determine
 further course of action. This may involve servicing exits caused by TVM-ECALLs
 that require host action (like adding MMIO region or share memory with the host)
 , TVM page-faults, virtual instructions, etc.
+
+[[guest-page-fault-reporting]]
+===== Reporting guest page faults
+In all deployment models, the TSM must report the guest physical
+address (GPA) such that `(htval << 2) | (stval & 0x3)` equals the
+GPA specified below.
+
+If the OS/VMM must emulate an access to a registered MMIO region,
+the TSM must report the full faulting GPA, including the page offset.
+
+For all other guest page faults, the TSM must report the base GPA of
+the 4 KiB page containing the faulting address. It must clear bits
+9:0 of the reported `htval` and bits 11:0 of the reported `stval`.
+No exit field, alone or in combination with other exit fields, may
+disclose the offset within that page.
 
 ===== Mapping confidential demand-zero pages and non-confidential shared pages
 The host can handle TVM page-faults by determining whether it was caused by
@@ -707,6 +729,103 @@ The possible error codes returned in `sbiret.error` are shown below.
 | SBI_SUCCESS             | The operation completed successfully.
 | SBI_ERR_FAILED          | The operation failed for unknown reasons.
 |===
+
+[#sbi_covt]
+== CoVE TSM Extension (EID #0x434F5654 "COVT")
+
+In DM1, the TSM uses the CoVE TSM extension (CoVT) to signal that it
+can accept requests on a hart and to return the result of each COVH
+or COVI request to the OS/VMM. The TSM-driver in the RDSM must
+implement both functions.
+
+The TSM-driver must accept CoVT calls only from the TSM executing
+in HS-mode in its own supervisor domain on the calling hart.
+The active domain identifies the TSM instance. No bits of the SBI
+FID in `a6` encode an SDID.
+
+[#table_covt_inputs]
+.CoVT ECALL inputs
+[cols="4,2,2,1,2",options="header"]
+|===
+| Function | `a0` | `a1` | `a6` | `a7`
+| `sbi_covt_ready()`  | Unused  | Unused  | 0 | `0x434F5654`
+| `sbi_covt_return()` | `error` | `value` | 1 | `0x434F5654`
+|===
+
+Registers `a2` through `a5` are unused by both functions. The TSM-driver
+must ignore unused argument registers.
+
+*Accepted call.* The TSM-driver performs a <<dm1-tsm-exit,TSM-exit>>
+without returning an SBI result to the TSM. When the TSM-driver
+delivers the next request to this TSM on the same hart, execution
+resumes at the instruction following the CoVT ECALL. Registers `a0`
+through `a7` contain the new request, with the COVH or COVI EID in
+`a7` (see <<dm1-tsm-enter,TSM-enter>>).
+
+*Rejected call.* The TSM-driver must return an error to the caller
+using the SBI calling convention (see <<SBI>>). At the instruction
+following the ECALL, `a7` still holds the CoVT EID, `a0` holds the
+error and `a1` is unspecified. The TSM-driver must not change the
+saved TSM entry point or the state of any OS/VMM request.
+
+The TSM-driver must return the first applicable error in
+<<table_covt_errors>>. Otherwise, it must accept the call.
+
+[#table_covt_errors]
+.CoVT errors returned to the caller
+[cols="2,5",options="header"]
+|===
+| Error code | Condition
+| SBI_ERR_NOT_SUPPORTED | The FID is not supported.
+| SBI_ERR_DENIED | The caller is not a TSM authorized to use CoVT on this hart.
+| SBI_ERR_INVALID_STATE | For Ready, the TSM is not initializing on this hart or the TSM-driver has already accepted Ready for this instance on this hart.
+| SBI_ERR_INVALID_STATE | For Return, no OS/VMM request is active for this TSM on this hart.
+| SBI_ERR_FAILED | For Return with `SBI_ERR_INCOMPLETE`, the TSM-driver cannot publish the <<covh-token,suspension>> on all eligible harts.
+|===
+
+[#sbi_covt_ready]
+=== Function: TSM Ready (FID #0)
+[source, C]
+-----
+struct sbiret sbi_covt_ready(void);
+-----
+
+As the final step of initialization on a hart, the TSM calls
+`sbi_covt_ready()` to signal that it can accept requests on that hart.
+The TSM-driver must not deliver a request to this TSM instance on
+the calling hart until it accepts Ready. On acceptance, it records
+the address of the instruction following the ECALL as the entry PC
+for the first request. Ready does not complete an OS/VMM request.
+
+Before accepting Ready, the TSM-driver handles
+<<sbi_covh_get_tsm_info,Get TSM Info>> without entering the TSM.
+In DM1, `TSM_READY` indicates that the TSM-driver has accepted Ready
+for the requested TSM instance on the calling hart.
+
+[#sbi_covt_return]
+=== Function: TSM Return (FID #1)
+[source, C]
+-----
+struct sbiret sbi_covt_return(long error, long value);
+-----
+
+The TSM calls this function to complete the active OS/VMM request on
+the calling hart. On acceptance, the TSM-driver must return `error`
+and `value` unchanged to the OS/VMM in `a0` and `a1`, respectively.
+The invoked COVH or COVI function defines their meaning. An error
+reported to the OS/VMM does not indicate rejection of the CoVT call.
+
+To suspend a <<covh-resumable,resumable COVH operation>>, the TSM
+calls `sbi_covt_return(SBI_ERR_INCOMPLETE, token)`. The TSM-driver
+must either accept Return and <<covh-token,publish the suspension>>
+as a single atomic action, or reject Return without making the
+suspension visible on any hart.
+
+On rejection, the error goes to the TSM, not the OS/VMM. The current
+request and operation remain active (see <<dm1-tsm-exit>>). The TSM
+may continue the operation or retry Return. If the TSM already
+accepted a Resume request, the token it consumed remains consumed.
+
 == COVE Host Extension (EID #0x434F5648 "COVH")
 
 === Listing of common enums
@@ -747,8 +866,8 @@ Reads the current TSM state, its configuration, and supported features. The
 information returned by the call is intended to be used by the VMM to configure
 parameters for other TVM-related calls.
 
-`tsm_info_address` must be the 4B-aligned physical memory address to which the
-TSM will write the content of the `tsm_info` struct.
+`tsm_info_address` must be the 4B-aligned physical address of the output
+buffer for the `tsm_info` struct.
 `tsm_info_len` should be the size of the `tsm_info` struct below.
 The entire buffer must reside in a physical memory region that the OS/VMM and
 TSM can access.
@@ -777,6 +896,7 @@ enum tsm_state : uint32_t {
 #define COVE_TSM_CAP_AIA                 0x3
 #define COVE_TSM_CAP_MRIF                0x4
 #define COVE_TSM_CAP_MEMORY_ALLOCATION   0x5
+#define COVE_TSM_CAP_RESUME              0x6
 
 struct tsm_info {
     /*
@@ -819,6 +939,8 @@ struct tsm_info {
      * capability.
      */
     unsigned long tvm_vcpu_state_pages;
+    /* Optional bitmap of resumable COVH management functions. */
+    uint64_t resumable_fids[16];
 };
 ------
 
@@ -840,7 +962,9 @@ struct tsm_info {
 | 4     | COVE_TSM_CAP_MRIF                  | `1`                | TSM supports MRIF.
 | 5     | COVE_TSM_CAP_MEMORY_ALLOCATION     | `0`                | TSM supports static memory allocation.
 | 5     | COVE_TSM_CAP_MEMORY_ALLOCATION     | `1`                | TSM supports dynamic memory allocation.
-| 6..63 | RESERVED     |                 |
+| 6     | COVE_TSM_CAP_RESUME                | `0`                | TSM does not support resumable COVH operations.
+| 6     | COVE_TSM_CAP_RESUME                | `1`                | TSM supports <<covh-discovery,resumable COVH operations>>.
+| 7..63 | RESERVED     |                 |
 |===
 
 [#table_sbi_covh_get_tsm_implementation_ids]
@@ -1455,6 +1579,9 @@ to determine whether the exit was caused by an interrupt or exception, and then
 use the additional information in the NACL shared memory region to determine
 further course of action (if sbiret.value is 0).
 
+For guest page faults, the TSM must follow the address reporting
+rules in <<guest-page-fault-reporting>>.
+
 The TSM sets the most significant bit in `scause` to indicate that the exit was
 caused by an interrupt, and if this bit is clear, the implication is that the
 exit was caused by an exception. The remaining bits are specific information
@@ -1669,6 +1796,237 @@ The possible error codes returned in `sbiret.error` are shown below.
 | SBI_ERR_INVALID_ADDRESS | `gpa` was invalid.
 | SBI_ERR_FAILED          | The operation failed for unknown reasons.
 |===
+
+[#covh-resumable]
+=== Resumable COVH operations in DM1
+
+This protocol assumes that each TSM instance serves a single authorized
+OS/VMM across all eligible harts for the lifetime of the instance.
+
+The OS/VMM starts a management operation by calling its original COVH
+function. The operation may span several SBI requests. Each request
+returns once, on the hart that issued it.
+
+A TVM exit reported by <<sbi_covh_run_tvm_vcpu,Run TVM vCPU>> completes
+that call, even if the vCPU can run again.
+
+<<covh-operation-states>> shows accepted calls only. Ready describes
+the TSM instance on a hart. The remaining states describe a single
+operation. While that operation is suspended, the TSM may accept
+other requests on the same hart.
+
+[[covh-operation-states]]
+[caption="Figure {counter:image}: ", reftext="Figure {image}"]
+[title="A resumable COVH operation in DM1"]
+image::covh-resumable.svg[Resumable COVH operation,align=center]
+
+[#covh-discovery]
+==== Discovery and enablement
+
+The OS/VMM checks `COVE_TSM_CAP_RESUME` in the result of
+<<sbi_covh_get_tsm_info,Get TSM Info>>. A set bit indicates support
+for <<sbi_covh_set_resume_enabled,Set Resume Enabled>>,
+<<sbi_covh_resume,Resume>>
+and <<sbi_covh_cancel,Cancel>>. If the bit is clear, the OS/VMM must
+ignore `resumable_fids`.
+
+*Bitmap.* The `resumable_fids` bitmap identifies resumable COVH
+management functions. For each <<cove-fid,function number>> `i` from
+0 through 1023, excluding the SDID, bit `i % 64` of
+`resumable_fids[i / 64]` indicates support. Bits 0 (Get TSM Info),
+15 (Run TVM vCPU), 20 through 22 (resume controls) and all unassigned
+bits must be zero.
+
+The TSM may advertise a function only if its specification defines
+suspension, resumption and cancellation and the TSM implements all
+three. The `COVE_TSM_CAP_RESUME` bit and the set of resumable FIDs
+must remain unchanged for the lifetime of a TSM instance and must
+be identical on all harts where that instance is ready.
+
+*Buffer length.* The minimum buffer length for Get TSM Info covers
+the fields through `tvm_vcpu_state_pages` but excludes the bitmap.
+If the capability is present, the implementation must write
+as many complete 64-bit bitmap words as fit, up to 16, and include
+them in the returned byte count. The OS/VMM must read only complete
+words within both `tsm_info_len` and the returned byte count.
+
+*Enablement.* Get TSM Info does not enable suspension. The OS/VMM
+enables or disables suspension for a TSM instance with
+<<sbi_covh_set_resume_enabled,Set Resume Enabled>>. If resume was
+disabled when the TSM admitted the original call, or the original
+FID is not advertised, the TSM must not return `SBI_ERR_INCOMPLETE`
+or `SBI_ERR_NO_FREE_CONTEXT`.
+
+[#covh-token]
+==== Suspension and token lifetime
+
+*Publication.* To yield during the
+<<dm1-suspendible-stage,Suspendible Stage>>, the TSM must save the
+state needed to resume or cancel the operation, assign a token and
+call <<sbi_covt_return,Return>> with `SBI_ERR_INCOMPLETE` and that
+token. The token is an opaque XLEN-bit value and may be zero. Each
+valid token identifies exactly one suspended operation in the target
+TSM instance.
+
+The TSM-driver and TSM must synchronize publication with Resume and
+Cancel across all <<covh-resume-hart,eligible harts>>. No hart may
+claim the suspension before the TSM-driver accepts Return. At
+acceptance, the token becomes valid and the saved state must be
+available to any eligible hart without further execution on the
+original hart. The synchronization mechanism, token encoding and
+storage of the saved state are implementation-defined.
+
+*Resume and Cancel.* The OS/VMM passes the token returned in `a1`
+as the sole argument in `a0` to <<sbi_covh_resume,Resume>> or
+<<sbi_covh_cancel,Cancel>>. Before delivering the request, the
+TSM-driver must verify that the OS/VMM is authorized to access the
+target TSM instance. The token does not authenticate the caller.
+Delivering the request to the TSM does not consume the token.
+
+To accept a request, the TSM must atomically verify that the token
+identifies a suspended operation of this instance, consume the token
+and change the operation from Suspended to Active or Cancelling.
+Only one request can claim a given suspension. Rejection by either
+the TSM-driver or the TSM must leave the operation and token
+unchanged. The <<covh-results,request result>> distinguishes
+rejection from failure after acceptance.
+
+*Reuse.* The TSM may reuse a consumed token value, even if the same
+operation suspends again. The OS/VMM must serialize Resume and Cancel
+requests for each operation, discard a consumed token and use the
+token from the latest incomplete result, even if its value is unchanged.
+
+[#covh-resume-hart]
+==== Cross-hart execution
+
+An eligible hart is an online hart on which the same TSM instance
+is ready and accessible to the OS/VMM. Once the OS/VMM receives the
+token, it may resume or cancel the operation on any eligible hart.
+The TSM-driver uses the calling hart's TSSA for
+<<dm1-tsm-enter,TSM-enter>>. The TSM uses the token to find the
+operation's saved state. On resume, the calling hart's
+<<dm1-host-timer,supervisor timer>> applies.
+
+The OS/VMM must complete or cancel outstanding operations before
+reclaiming resources they still require or taking the last eligible
+hart offline. The TSM must preserve resource ownership and access
+restrictions throughout suspension, resumption and cancellation.
+
+[#covh-context-availability]
+==== Context availability
+
+If the TSM admits a call to an advertised function with resume
+enabled but all usable contexts are occupied, the TSM must return
+`SBI_ERR_NO_FREE_CONTEXT` without starting the operation.
+The reason in `a1` describes those contexts at the time of the check.
+
+[cols="1,3,3",options="header"]
+|===
+| `a1` | Contexts in use | OS/VMM action
+| 0 (Busy) | At least one operation is active or cancelling.
+| Retry later. An operation may release a context.
+| 1 (Blocked) | All operations holding contexts are suspended.
+| Resume or cancel outstanding work to free a context before retrying.
+|===
+
+Neither case creates a token. Resume and Cancel must not require a
+free context or return `SBI_ERR_NO_FREE_CONTEXT`.
+
+[#covh-results]
+==== Return values
+
+The OS/VMM must interpret `a1` according to the request and the
+status in `a0`, as specified in <<table_covh_resume_results>>
+(see <<SBI>>).
+
+[#table_covh_resume_results]
+.COVH results for resumable operations
+[cols="2,3,2,3",options="header"]
+|===
+| Request | `a0` | `a1` | Meaning
+| Original call | `SBI_ERR_NO_FREE_CONTEXT` | <<covh-context-availability,Reason>> | Operation not started.
+| Original call or Resume | `SBI_ERR_INCOMPLETE` | <<covh-token,Token>> (may be 0) | Operation suspended.
+| Original call or Resume | `SBI_SUCCESS` | Original result | Operation completed successfully.
+| Original call | Other error | As defined by the function | No suspension.
+| Cancel | `SBI_SUCCESS` | 0 | Cancellation completed.
+| Resume or Cancel | Other error | 0 | Request rejected. No token consumed.
+| Resume or Cancel | Other error | 1 | Token consumed. Operation ended with an error.
+|===
+
+For Resume and Cancel, the TSM-driver must also set `a1` to zero if
+it rejects the request before delivery. The OS/VMM must not interpret
+`a1` as an acceptance indicator on an implementation that does not
+support the protocol. A function that needs an error payload on
+resume must specify how to report it without losing this indicator.
+
+[#table_covh_control_errors]
+.Rejection of COVH resume controls
+[cols="2,5",options="header"]
+|===
+| Error code | Condition
+| SBI_ERR_NOT_SUPPORTED | The requested function is not supported.
+| SBI_ERR_DENIED | The OS/VMM is not authorized to access the target TSM.
+| SBI_ERR_INVALID_STATE | The TSM is not ready on this hart, or the OS/VMM attempted to resume or cancel while resume is disabled.
+| SBI_ERR_INVALID_PARAM | For Set Resume Enabled, `enable` is neither 0 nor 1.
+| SBI_ERR_INVALID_STATE | The OS/VMM attempted to disable resume with a resumable operation outstanding.
+| SBI_ERR_INVALID_PARAM | The token does not identify a suspended operation for this OS/VMM and TSM instance.
+| SBI_ERR_DENIED | The TSM cannot provide the specified cancellation outcome.
+|===
+
+[#sbi_covh_set_resume_enabled]
+=== Function: COVE Host Set Resume Enabled (FID #20)
+[source, C]
+-----
+struct sbiret sbi_covh_set_resume_enabled(unsigned long enable);
+-----
+
+Resume is disabled by default. Set `enable` to 1 to enable suspension
+or 0 to disable it. The setting applies to all advertised functions
+of the target TSM instance on all eligible harts. Setting the current
+value again succeeds without changing any operation.
+
+The TSM must serialize changes to this setting with admission of new
+calls across all harts. Each call uses the setting in effect when
+admitted. A short buffer passed to
+<<sbi_covh_get_tsm_info,Get TSM Info>> does not limit which functions
+are enabled. The OS/VMM must
+be prepared to handle the <<covh-results,return values>> of every
+advertised function it calls.
+
+The TSM must reject a request to disable resume while any resumable
+operation admitted with resume enabled is Active, Suspended or
+Cancelling. The check and the change must be atomic.
+
+On success, return `SBI_SUCCESS` with `a1` set to zero. On error,
+leave the setting unchanged (see <<table_covh_control_errors>>).
+
+[#sbi_covh_resume]
+=== Function: COVE Host Resume (FID #21)
+[source, C]
+-----
+struct sbiret sbi_covh_resume(unsigned long token);
+-----
+
+On acceptance, the TSM continues the suspended operation without
+repeating committed effects. If the operation suspends again, the
+TSM returns `SBI_ERR_INCOMPLETE` and a token. Otherwise, it returns
+the original function's status (see <<covh-results>>).
+
+[#sbi_covh_cancel]
+=== Function: COVE Host Cancel (FID #22)
+[source, C]
+-----
+struct sbiret sbi_covh_cancel(unsigned long token);
+-----
+
+The original function defines the effects of cancellation. If the
+TSM cannot provide that outcome, it must reject Cancel before
+consuming the token. Once accepted, the TSM must finish cancellation
+without suspending again. Even if cancellation fails after acceptance,
+the operation ends and the TSM must leave the affected resources in
+a consistent state. Cancellation need not undo committed effects
+unless the original function requires it. For return values, see
+<<covh-results>>.
 
 == COVE Interrupt Extension (EID #0x434F5649 "COVI")
 The CoVE Interrupt extension supplements the CoVE Host extension with
@@ -2498,15 +2856,21 @@ register indexes.
 
 == Summary Listing of CoVE functions
 
+=== Summary of CoVE TSM Extension (COVT)
+
+|===
+| <<sbi_covt_ready,sbi_covt_ready>> | Signal readiness to accept the
+first request on the calling hart.
+| <<sbi_covt_return,sbi_covt_return>> | Return the result of the active
+COVH or COVI request to the OS/VMM.
+|===
+
 === Summary of CoVE Host Extension (COVH)
 
 |===
 
-| <<sbi_covh_get_tsm_info, sbi_covh_get_tsm_info>> | Used by the OS/VMM to
-discover if a TSM is loaded and initialized else returns an error. If a TSM
-is loaded and initialized, this operation is used to enumerate TSM
-information such as: Confidential memory regions, Size of static memory to
-allocate per TVM, Size of memory to allocate per TVM Virtual Hart and so on.
+| <<sbi_covh_get_tsm_info, sbi_covh_get_tsm_info>> | Query the TSM state
+and, if the TSM is ready, its configuration and capabilities.
 
 | <<sbi_covh_convert_pages, sbi_covh_convert_pages>> | Begins the process
 of converting memory
@@ -2651,6 +3015,11 @@ address space.
 The range to be unmapped must already have been invalidated and fenced, and
 must lie within a
 removable region of the guest's physical address space.
+
+| <<sbi_covh_set_resume_enabled,sbi_covh_set_resume_enabled>> | Enable or
+disable suspension for advertised COVH functions of the target TSM instance.
+| <<sbi_covh_resume,sbi_covh_resume>> | Continue a suspended operation.
+| <<sbi_covh_cancel,sbi_covh_cancel>> | Cancel a suspended operation.
 
 | sbi_covh_page_relocate                     | Relocate a page for an
 existing mapping for a TVM page. This operation allows the VMM to reassign
