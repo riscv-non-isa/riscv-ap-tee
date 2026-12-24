@@ -278,10 +278,12 @@ two control transfers:
 
 * *TSM-enter* (M-mode to HS-mode): The TSM-driver delivers a request
 in registers and executes MRET to the TSM's saved entry PC.
-* *TSM-exit* (HS-mode to M-mode): The TSM-driver accepts a CoVT ECALL
-from the TSM. The TSM calls `sbi_covt_ready()` to complete initialization
-on a hart and `sbi_covt_return()` to report a result. The subsequent
-MRET to the OS/VMM is a separate transfer.
+* *TSM-exit* (HS-mode to M-mode): The TSM-driver accepts a
+<<sbi_covt,CoVT>> ECALL from the TSM. The TSM calls
+<<sbi_covt_ready,`sbi_covt_ready()`>> when it is ready for its first
+request on a hart and <<sbi_covt_return,`sbi_covt_return()`>> to report
+the result of a request. The subsequent MRET to the OS/VMM is a
+separate transfer.
 
 An asynchronous trap to M-mode is not a TSM-exit. Similarly, a trap from
 a TVM to the TSM is not a TSM-enter. The TSM may handle a delegated trap
@@ -375,7 +377,7 @@ to report a suspension, the operation remains active.
 
 *Accepted CoVT call.* The TSM-driver must save the TSM context in
 the TSSA and record the address of the instruction following the CoVT
-ECALL as the next TSM entry PC. Neither function returns an SBI
+ECALL as the next TSM entry PC. The TSM-driver does not return an SBI
 result to the TSM. On the next TSM-enter, `a7` holds the COVH or COVI
 EID of the new request instead of the CoVT EID.
 
