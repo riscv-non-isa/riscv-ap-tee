@@ -73,6 +73,5 @@ via SRET
 |===
 
 When reporting a TVM exit, the TSM must provide only the exit
-information specified by <<sbi_covh_run_tvm_vcpu>> and
-<<table_tsm_csr_updates_in_nacl>>.
+information specified in <<covh-run-output>>.
 

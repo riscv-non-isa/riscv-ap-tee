@@ -201,145 +201,16 @@ pages to confidential pages and extends the corresponding measurements for the
 TVM.
 
 ===== vCPU shared state
-Host needs access to some of the TVM CSRs and GPRs to handle TVM exits. For
-example, the host needs `htval` to determine the fault address, `a0`-`a7` GPRs
-to handle forwarded ECALLs and so on. For this purpose, the host and
-TSM use the Nested Acceleration (NACL) extension based shared memory interface
-<<RVINACL>>, from now on called NACL shared memory to avoid confusion with shared
-memory pages between TVM and the host.
+The TSM writes exit data to the calling hart's _RUN page_. The OS/VMM
+passes all inputs in registers (see <<sbi_covh_run_tvm_vcpu>>).
 
-The NACL shared memory interface is between TSM and the host and TSM is
-responsible for writing any trap-related CSRs and GPRs needed by the host to
-handle the exception. The TSM is also responsible for reading the returned
-results from NACL shared memory and forwarding it to the TVM.
-For single-step TVM creation, OS/VMM also uses NACL shared memory to reflect the
-VM's state to the TSM. Further details about which CSRs and GPRs are used by the
-TSM and the host can be found in <<table_tsm_csr_updates_in_nacl>>.
-
-The layout of NACL shared memory is shown below as `struct nacl_shmem` and
-`scratch` space layout for TSM is shown as
-`struct tsm_shmem_scratch`.
-
-[source, C]
--------------------
-struct nacl_shmem {
-    /* Scratch space. The layout of this scratch space is defined by the
-     * particular function being invoked.
-     *
-     * For the `sbi_covh_run_tvm_vcpu()` function in the COVH extension, the
-     * layout of this scratch space matches the `tsm_shmem_scratch` struct
-     * given below.
-     */
-    uint64_t scratch[256];
-    uint64_t _reserved[240];
-    /* Bitmap indicating which CSRs in `csrs` the host wishes to sync.
-     *
-     * Currently unused in the CoVE extensions and will not be read or written
-     * by the TSM.
-     */
-    uint64_t dirty_bitmap[16];
-    /* Hypervisor and virtual-supervisor CSRs. The 12-bit CSR number is
-     * transformed into a 10-bit
-     * index by extracting bits `{csr[11:10], csr[7:0]}` since `csr[9:8]` is
-     * always 2'b10 for HS and VS CSRs.
-     *
-     * These CSRs may be updated by `sbi_covh_run_tvm_vcpu()` in the COVH
-     * extension. See documentation of `sbi_covh_run_tvm_vcpu()` for details.
-     */
-    uint64_t csrs[1024];
-};
-
-struct tsm_shmem_scratch {
-    /* General purpose registers for a TVM guest.
-     *
-     * The TSM will always read or write the minimum number of registers in this
-     * set to complete the requested action. To avoid leaking information from
-     * the TVM, the TSM must follow the given rules.
-     *
-     * The TSM will write to these registers upon return from
-     * `sbi_covh_run_tvm_vcpu()` when:
-     *  - The vCPU takes a store guest page fault in an emulated MMIO region.
-     *  - The vCPU makes an ECALL that is to be forwarded to the host.
-     *
-     * The TSM will read from these registers when:
-     *  - The vCPU takes a load guest page fault in an emulated MMIO region.
-     */
-    uint64_t guest_gprs[32];
-    uint64_t _reserved[224];
-};
--------------------
-
-The below table describes the list of CSRs and GPRs that the TSM and the host
-are supposed to use from NACL shared memory.
-It also describes the operation allowed for each entity in terms of `R` (read)
-and `W` (write) permissions. Note that the TSM
-and the host can read/write to any of the fields without any faults but the
-permissions depict the expected use case. For write only accesses to
-CSRs or GPRs, TSM is supposed to ignore any modifications by the host. TSM
-should only take modifications from CSRs or GPRs, e.g., `a0` and `a1` GPRs,
-when it has the read permission.
-
-[#table_tsm_csr_updates_in_nacl]
-.TSM NACL CSRs and GPRs
-[cols="2,1,1,12", width=100%, align="center", options="header"]
-|===
-| *CSRs*     | *TSM* | *Host* | *Purpose*
-| htinst     |  W    |  R     | TSM writes the faulting instruction into htinst
-                                to allow the host to emulate the MMIO.
-| htval      |  W    |  R     | Guest physical address bits used to report
-                                a guest page fault (see
-                                <<guest-page-fault-reporting>>).
-| htimedelta |  W    |  R     | TSM writes the guest htimedelta in this CSR.
-                                This is to allow a host to schedule an internal
-                                software timer for the guest to keep the timer
-interrupt ticking.
-| vstimecmp  |  W    |  R     | TSM writes the guest's vstimecmp to allow the
-                                host to schedule an internal software timer for
-                                the guest.
-| vsie       |  W    |  R     | TSM writes the guest's vsie to allow the host
-                                to check which interrupts are enabled. This is
-                                useful in waking up a guest's vcpu when it is
-                                sleeping due to a `WFI` instruction.
-| hgatp      |   R   |  W     | Host reflects the address of the page directory
-                                to the TSM during the single-step TVM creation.
-| vs*        |   R   |  W     | Host reflects the vCPU state to the TSM during
-                                the single-step TVM creation.
-| *GPRs*     |       |        |
-| a0         |  RW   |  RW    | Used for both passing argument and returning
-                                the result for ECALLs forwarded to the host.
-| a1         |  RW   |  RW    | Used for both passing argument and returning
-                                the result for ECALLs forwarded to the host.
-| a2         |  W    |  R     | Used for passing an argument for ECALLs
-                                forwarded to the host.
-| a3         |  W    |  R     | Used for passing an argument for ECALLs
-                                forwarded to the host.
-| a4         |  W    |  R     | Used for passing an argument for ECALLs
-                                forwarded to the host.
-| a5         |  W    |  R     | Used for passing an argument for ECALLs
-                                forwarded to the host.
-| a6         |  W    |  R     | Used for passing an argument for ECALLs
-                                forwarded to the host.
-| a7         |  W    |  R     | Used for passing an argument for ECALLs
-                                forwarded to the host.
-| x0-x31     |  RW   |  RW    | Any of the GPR used in load/store instruction
-                                trapped for MMIO emulation. All GPRs are
-                                reflected from the host to the TSM during the
-                                single-step TVM creation.
-|===
-
-[TIP]
-====
-It's recommended that the TSM should transform the load or store instruction
-to/from `a0` before writing to the `htinst` CSR.
-So that `a0` will be the only GPR used for MMIO emulation reducing the GPRs
-accessible to the host.
-====
+A pending reply belongs to the vCPU. For example, after an MMIO read
+exit, the OS/VMM can copy the exit data, run a different TVM on the
+same hart and supply the read result on another hart.
 
 ===== vCPU creation
-During assembly of a TVM, the host must register CPUs/harts with the TSM before
-they can be used for TVM execution by calling `sbi_covh_create_tvm_vcpu()`. The
-NACL shared memory interface is used between the host and the TSM for processing
-TVM exits from `sbi_covh_run_tvm_vcpu()`.
+During multi-step TVM creation, the OS/VMM creates each vCPU with
+`sbi_covh_create_tvm_vcpu()`.
 
 [NOTE]
 ====
@@ -368,30 +239,19 @@ time of promotion to a TVM.
 ====
 
 ===== TVM execution
-The host can then call `sbi_covh_run_tvm_vcpu()` to begin execution. The host
-must run the TVM Boot vCPU first otherwise `sbi_covh_run_tvm_vcpu()` call will
-fail. TVM execution continues until there is an event like an interrupt, or
-fault that cannot be serviced by the TSM. Some interrupts and exceptions are
-resumable, and the host can determine specific reason by examining the `scause`
-CSR. The host can then examine the NACL shared memory if needed to determine
-further course of action. This may involve servicing exits caused by TVM-ECALLs
-that require host action (like adding MMIO region or share memory with the host)
-, TVM page-faults, virtual instructions, etc.
+The OS/VMM runs the boot vCPU first. Each successful
+`sbi_covh_run_tvm_vcpu()` (RUN) returns an exit reason in `sbiret.value`.
+The OS/VMM uses that reason to interpret the <<covh-run-output,RUN page>>
+and issues a new RUN to continue execution.
 
 [[guest-page-fault-reporting]]
 ===== Reporting guest page faults
-In all deployment models, the TSM must report the guest physical
-address (GPA) such that `(htval << 2) | (stval & 0x3)` equals the
-GPA specified below.
-
-If the OS/VMM must emulate an access to a registered MMIO region,
-the TSM must report the full faulting GPA, including the page offset.
-
-For all other guest page faults, the TSM must report the base GPA of
-the 4 KiB page containing the faulting address. It must clear bits
-9:0 of the reported `htval` and bits 11:0 of the reported `stval`.
-No exit field, alone or in combination with other exit fields, may
-disclose the offset within that page.
+In all deployment models, the TSM reports the full faulting guest physical
+address (GPA) for an access the OS/VMM must emulate in a registered MMIO
+region. For any other guest page fault reported to the OS/VMM, the TSM
+must report only the base GPA of the 4 KiB page containing the faulting
+address. No exit field, alone or in combination with other exit fields,
+may disclose the offset within that page.
 
 ===== Mapping confidential demand-zero pages and non-confidential shared pages
 The host can handle TVM page-faults by determining whether it was caused by
@@ -403,32 +263,24 @@ Demand-zero pages have no bearing on the TVM measurement, and can be added at
 any point in time.
 
 The host can process non-confidential pages by calling
-`sbi_covh_add_shared_pages()`. Non-confidential shared memory regions are
+`sbi_covh_add_tvm_shared_pages()`. Non-confidential shared memory regions are
 defined by the TVM using the EXT_COVG extension.
 
 ===== Handling MMIO faults
-TVMs can define MMIO regions using the EXT_COVG extension, and a runtime access
-to such a region causes
-a resumable exit from the TVM. The host can examine the exit code from `scause`
-CSR, and when the exception
-is a guest load/store page fault, the host will check if the fault address
-belongs to any of the registered MMIO
-emulation regions. The fault address information comes from `stval` and `htval`
-CSRs. After emulation, the host
-updates the NACL shared memory region as appropriate and resumes TVM execution.
-This process also involves instruction
-decoding using the `htinst` CSR from the NACL shared memory region.
+The TSM decodes the access and reports an `MMIO` exit. The OS/VMM
+emulates the device access and supplies the result on the next RUN of
+that vCPU. The TSM updates the vCPU's registers and advances its PC.
 
 ===== Handling virtual instructions
-The host can handle exits caused by virtual instruction by examining and
-decoding the contents of the
-NACL shared memory region.
+The OS/VMM can request a `WFI` exit when a vCPU executes WFI in
+VS-mode so that it can schedule another vCPU. The TSM handles the
+instruction trap without exposing the instruction or the vCPU's
+register state.
 
 ===== Management of secure interrupts
-The host can use the TEE Interrupt Extension (EXT_COVI) to manage secure TVM
-interrupts on platforms with AIA support, or present these interrupts via HVIP
-when resuming the vCPU execution via `sbi_covh_run_tvm_vcpu()` on platforms
-without AIA support.
+On platforms with AIA, the OS/VMM can inject an external interrupt via
+COVI or as part of RUN. On platforms without AIA, the OS/VMM continues
+to present external interrupts via `hvip.VSEIP`.
 
 ===== TVM teardown
 The host can teardown a TVM by calling `sbi_covh_destroy_tvm()`. This
@@ -447,14 +299,9 @@ and control interrupt
 injection by host.
 
 ===== TVM-defined MMIO regions
-TVM can register the physical address location as a non-confidential MMIO
-region at runtime to be emulated by the host.
-This is done by calling `sbi_covg_add_mmio_region()`. This results in an exit
-to the host, and it can retrieve the
-information by checking the exit code from the TVM and examining the NACL
-shared memory region. The expectation
-is that the host will service a subsequent page-fault that results from a
-TVM-access to the non-confidential region.
+A TVM registers a region for emulation with `sbi_covg_add_mmio_region()`.
+The TSM reports the request to the OS/VMM as an `SBI` exit. Subsequent
+accesses requiring emulation cause `MMIO` exits.
 
 ===== TVM-defined shared memory regions
 TVMs can choose to yield access to confidential memory at runtime and request
@@ -465,8 +312,9 @@ explicitly via the `sbi_covg_share_memory_region()` and
 `sbi_covg_unshare_memory_region()`. This request
 results in an exit to the TSM which enforces the security properties on the
 mapping and exits to the VMM host.
-If the region of address space is populated, the host must first invalidate and
-remove the confidential pages.
+For a share request with `COVE_TSM_CAP_MEMORY_ALLOCATION` set, the
+following sequence applies. If the region is populated, the host must
+first invalidate and remove the confidential pages.
 This requires the host to make three separate ECALLs to the TSM:
 
 . `sbi_covh_tvm_invalidate_pages()`
@@ -482,19 +330,10 @@ the region. If the region of address space is unpopulated, the page removal
 ECALLs are not needed and the host can insert shared pages into the region on
 the next page-fault.
 
-The calling TVM vCPU is considered blocked until the assignment-change is
-completed. Attempts to run it with `sbi_covh_run_tvm_vcpu()` will fail.
-Any guest page faults taken by other TVM vCPUs in the invalidated pages
-continue to be reported to the host.
-
-Note that the TVM vCPU is blocked until the host completes the conversion to
-shared memory - this sequence may happen in two parts - invalidation of
-references to confidential memory (and address translation cache flushes if any)
-and, the addition of the mapping to shared memory - the host may run the TVM
-vCPU after the first part, and lazily handle the fault for the second part.
-Also the reclamation is of the confidential pages, and the shared memory pages
-provided by the host may be unique from those pages so that host has the option
-to service the request on the TVM synchronously or asynchronously.
+The OS/VMM must complete the removal of the old mappings before
+acknowledging the request on the next RUN of this vCPU. Other vCPUs
+can still report page faults in the affected range. For static memory
+allocation, see <<sbi_covg_share_memory_region>>.
 
 Both sharing and unsharing operations are destructive, i.e., the contents of
 memory in the range to be converted are lost.
@@ -535,7 +374,7 @@ TSM -> TSM: Measure and copy TVM code/data from non-confidential memory
 TSM -> TSM: Map confidential pages to TVM GPA confidential memory regions
 
 loop [On all harts to be added to the TVM]
-Host -> TSM: Add virtual harts to TVM with per-vcpu shared memory allocation
+Host -> TSM: Create TVM vCPU
 note right of Host
   the host can add one or more platform cpus to the TVM and one vcpu is
   nominated as the boot vcpu
@@ -577,8 +416,8 @@ note over TVM
  This exit may be due to a synchronous call by TVM, or.
  due to an asynchronous event injected by the Host.
 end note
-TSM -> TSM: Examine fault and update vcpu shared-memory state
-TSM -> Host: Notify host about TVM exit (via mret)
+TSM -> TSM: Write exit information to the RUN page
+TSM -> Host: Return SBI_SUCCESS and the exit reason
 
 note over Host
   Host determines that the TVM should be destroyed.
@@ -634,67 +473,41 @@ end 'alt case
 [plantuml]
 ....
 @startuml
+participant Host
+participant TSM
+participant TVM
 
-activate Host
-activate TSM
-activate TVM
+Host -> TSM: sbi_covh_run_tvm_vcpu()
+TSM -> TVM: Enter vCPU
+TVM -> TSM: Trap
 
-TVM -> TVM: Execution
-TVM -> TSM: Exit from TVM-execution loop reported as trap to TSM
-note over TSM
-  this may be a trap due to ECALL execution by the TVM, or,
-  an asynch. trap due to a guest physical page fault, instruction,
-  external interrupt or exception
-end note
-TSM -> TSM: Examine fault and if the cause can be handled locally
+alt TSM handles the trap locally
+    TSM -> TSM: Service the request
+    TSM -> TVM: Continue the same RUN
+else TSM reports an exit
+    TSM -> TSM: Write the exit payload to the RUN page
+    TSM --> Host: SBI_SUCCESS, exit reason
+    Host -> Host: Read the payload selected by a1
 
-alt TVM trap that can be handled by the TSM (case 1)
-
-TSM -> TSM: Handle local event for TVM vcpu e.g. attestation request
-
-else TVM trap that cannot be handled by the TSM (case 2)
-
-TSM -> Host: if TVM not resumable, mark TVM dead; update NACL vcpu & notify host
-
-note over Host
-  Host may resume TVM vcpu for resumable events, or,
-  may terminate the TVM for resource/fatal cases
-end note
-
-Host -> Host: Examine scause code and address cause or service request
-
-alt TVM makes ECALL to setup shared memory/MMIO region (case 2a)
-
-Host -> Host: evaluate exit scause and Update shared/MMIO region information
-
-else TVM guest physical page fault in confidential memory (case 2b)
-
-Host -> Host: assign confidential zero-pages to TVM
-Host -> TSM: Add confidential zero pages to TVM
-TSM -> TSM: zero confidential memory page and enforce present mapping for TVM
-
-else TVM causes a virtual instruction/MMIO trap (case 2c)
-
-Host -> Host: Emulate the virtual instruction or MMIO access
-
-else TVM is not runnable (fatal error) (case 2d)
-
-Host -> Host: initiate TVM tear down (see flow for TVM termination)
-
-end ` inner alt TVM trap serviced by Host (end case 2)
-
-Host -> TSM: resume/stop TVM vcpu execution
-
-end ` outer alt TVM trap (end case 1)
-
-TSM -> TSM: update TVM state as necessary
-TSM -> TVM: if TVM runnable, restore TVM vcpu context and sret/mret into TVM
-
-TVM -> TVM: continue execution/access
-
+    alt MMIO or SBI requiring a reply
+        Host -> Host: Emulate the access or service the call
+        Host -> TSM: RUN with COMPLETE and reply
+        TSM -> TVM: Complete the request and continue
+    else PAGE_FAULT
+        Host -> TSM: Supply the missing mapping via CoVH
+        TSM --> Host: SBI_SUCCESS
+        Host -> TSM: RUN without COMPLETE
+        TSM -> TVM: Retry the faulting instruction
+    else INTERRUPT or WFI
+        Host -> Host: Service the interrupt or reschedule
+        Host -> TSM: RUN without COMPLETE
+        TSM -> TVM: Continue execution
+    else FATAL or stop notification
+        Host -> Host: Stop scheduling the vCPU
+    end
+end
 @enduml
 ....
-
 
 == Supervisor Domains Enumeration Extension (EID #0x53555044 "SUPD")
 
@@ -897,6 +710,7 @@ enum tsm_state : uint32_t {
 #define COVE_TSM_CAP_MRIF                0x4
 #define COVE_TSM_CAP_MEMORY_ALLOCATION   0x5
 #define COVE_TSM_CAP_RESUME              0x6
+#define COVE_TSM_CAP_RUN_PAGE            0x9
 
 struct tsm_info {
     /*
@@ -964,8 +778,19 @@ struct tsm_info {
 | 5     | COVE_TSM_CAP_MEMORY_ALLOCATION     | `1`                | TSM supports dynamic memory allocation.
 | 6     | COVE_TSM_CAP_RESUME                | `0`                | TSM does not support resumable COVH operations.
 | 6     | COVE_TSM_CAP_RESUME                | `1`                | TSM supports <<covh-discovery,resumable COVH operations>>.
-| 7..63 | RESERVED     |                 |
+| 7..8  | RESERVED     |                 |
+| 9     | COVE_TSM_CAP_RUN_PAGE              | `0`                | The RUN page interface is not available.
+| 9     | COVE_TSM_CAP_RUN_PAGE              | `1`                | The TSM supports <<sbi_covh_register_run_page,per-hart RUN pages>> and the six-argument <<sbi_covh_run_tvm_vcpu,RUN>>.
+| 10..63 | RESERVED     |                 |
 |===
+
+The RUN page interface requires XLEN = 64. The OS/VMM must check
+that `COVE_TSM_CAP_RUN_PAGE` is set for the target TSM instance before
+using COVH FIDs 15, 30 and 31. For this interface, bit 5
+(`COVE_TSM_CAP_MEMORY_ALLOCATION`) selects the reply to
+<<sbi_covg_share_memory_region,Share Memory Region>>. A TSM instance
+must report the same value for bit 5 across harts while it is in
+the `TSM_READY` state.
 
 [#table_sbi_covh_get_tsm_implementation_ids]
 .COVE Reserved TSM Implementation IDs
@@ -1275,9 +1100,13 @@ registers will be zeroized during the promotion.
 
 The TSM recreates TVM vCPUs in confidential memory. All TVM vCPUs are in the
 reset state, except the TVM Boot vCPU, which is the state of the reflected VM's
-vCPU. This VM's vCPU state is reflected using NACL shared memory. The TSM
-recreates in confidential memory the reflected VM's data and the VM's page
-tables, following the page table configuration defined in HGATP.
+vCPU. For promotion, the OS/VMM supplies the VM's state through Nested
+Acceleration (NACL) shared memory <<RVINACL>>. The first 32 64-bit words
+of the scratch space hold `x0` through `x31` in order. The CSR array at
+byte offset 4096 holds `hgatp` and the VS CSRs, indexed by concatenating
+CSR number bits 11:10 and 7:0. The TSM ignores the dirty bitmap.
+The TSM recreates the VM's data and page tables in confidential memory
+using the page table configuration in `hgatp`.
 
 Once the TVM's image is completed, the TSM calculates the TVM measurement.
 If `tap_addr` is defined, the TSM uses this TVM measurement to authenticate and
@@ -1548,125 +1377,251 @@ The possible error codes returned in `sbiret.error` are shown below.
 [source, C]
 -----
 struct sbiret sbi_covh_run_tvm_vcpu(unsigned long tvm_guest_id,
-                                    unsigned long tvm_vcpu_id);
+                                    unsigned long tvm_vcpu_id,
+                                    unsigned long flags,
+                                    unsigned long reply_0,
+                                    unsigned long reply_1,
+                                    unsigned long interrupt_id);
 -----
-Runs the vCPU specified by `tvm_vcpu_id` in the TVM specified by `tvm_guest_id`.
-The `tvm_guest_id` must be in a "runnable" state (requires a prior call
-to `sbi_covh_finalize_tvm()`). The function does not return unless the TVM
-exits with a trap that cannot be handled by the TSM.
 
-*Returns* SBI_SUCCESS in sbiret.value if the TVM exited with a resumable vCPU
-interrupt or exception, and non-zero otherwise. In the latter case, attempts to
-call `sbi_covh_run_tvm_vcpu()` with the same `tvm_vcpu_id` will fail.
+RUN executes vCPU `tvm_vcpu_id` of TVM `tvm_guest_id` on the calling
+hart. It requires a <<sbi_covh_register_run_page,RUN page>> registered
+on that hart for the target TSM instance. RUN does not use NACL.
 
-The possible error codes returned in `sbiret.error` are shown below.
+The TVM must be in `TVM_RUNNABLE` and the boot vCPU must run first.
+The TSM must not run the same vCPU concurrently on multiple harts or
+use the same RUN page for concurrent calls.
+
+==== RUN inputs
+
+.RUN flags (`a2`)
+[cols="1,2,6",options="header"]
+|===
+| Bit | Name | Meaning
+| 0 | `COMPLETE` | Complete the previous exit of this vCPU using `reply_0` (`a3`) and `reply_1` (`a4`).
+| 1 | `TRAP_WFI` | Request interception of VS-mode WFI for this RUN.
+| 63:2 | Reserved | The OS/VMM must clear these bits.
+|===
+
+The TSM tracks at most one outstanding reply per vCPU in confidential
+memory. The OS/VMM must set `COMPLETE` if and only if the previous
+<<covh-run-output,exit>> of this vCPU requires a reply. With `COMPLETE`
+clear, both reply registers must be zero. The reply follows the vCPU
+even if the OS/VMM runs it next on a different hart or unregisters
+the previous page.
+
+On systems with AIA, a zero `interrupt_id` (`a5`) requests no injection.
+A nonzero value specifies one external interrupt identity (EIID) to
+inject before entering the TVM. It requires an IMSIC guest interrupt file
+bound to this vCPU on the calling hart. The TSM must apply the same
+validity and authorization checks as <<sbi_covi_inject_tvm_cpu>>.
+
+On systems without AIA, `a5` must be zero. The OS/VMM presents an
+external interrupt by setting `hvip.VSEIP` on the calling hart. In DM1,
+the TSM-driver must ensure that `hvip.VSEIP` at TSM-enter has the same
+value as at the OS/VMM's RUN ECALL. It must restore the OS/VMM's `hvip`
+on return. No other `hvip` bits are RUN inputs.
+The TSM must sample `hvip.VSEIP` before loading the vCPU's interrupt
+state and use this level for this RUN only. A zero level withdraws
+only the OS/VMM's assertion. Since the bit carries no interrupt ID,
+the TSM must reject a set bit with `SBI_ERR_DENIED` unless the vCPU
+allows all external interrupts (see <<sbi_covg_allow_external_interrupt>>).
+
+The TSM must validate the entire request before accepting it. A
+rejected RUN leaves any pending reply intact and injects no interrupt.
+On acceptance, the TSM must apply the requested reply and injection
+exactly once before guest execution. Even an immediate `INTERRUPT`
+exit consumes the reply and any EIID injection. The OS/VMM must not
+replay either on the next RUN.
+
+[[covh-run-output]]
+==== RUN exit information
+
+On success, RUN returns `SBI_SUCCESS` in `a0` and the exit reason in
+`a1` (`sbiret.value`). RUN must preserve the OS/VMM's `scause`.
+Each exit completes RUN. To continue the vCPU, the OS/VMM issues
+another RUN, not `sbi_covh_resume()`.
+
+[#table_covh_run_reasons]
+.RUN exit reasons
+[cols="^1,3,8",options="header"]
+|===
+| Value | Exit reason | Description
+| 0 | <<covh-run-interrupt,INTERRUPT>> | An interrupt requires the OS/VMM's attention.
+| 1 | <<covh-run-wfi,WFI>> | The TSM trapped a VS-mode WFI instruction.
+| 2 | <<covh-run-sbi,SBI>> | A guest SBI call requires OS/VMM assistance.
+| 3 | <<covh-run-mmio,MMIO>> | A guest memory access requires device emulation.
+| 4 | <<covh-run-page-fault,PAGE_FAULT>> | The OS/VMM must resolve a guest page fault.
+| 5 | <<covh-run-fatal,FATAL>> | The vCPU cannot continue execution.
+|===
+
+All other values are reserved.
+
+The exit reason selects the structure at the start of the RUN page.
+The following union illustrates the layout. The field tables below
+specify byte offsets from the start of the page and sizes in bytes.
+
+[source,C]
+----
+union covh_run_exit {
+    struct covh_exit_wfi        wfi;
+    struct covh_exit_sbi        sbi;
+    struct covh_exit_mmio       mmio;
+    struct covh_exit_page_fault page_fault;
+};
+----
+
+On every successful RUN, the TSM must write the first 64 bytes of the
+page in little-endian order, clearing all unused bytes and reserved
+bits. `INTERRUPT` and `FATAL` have no payload, so the TSM must clear
+all 64 bytes. The TSM must leave bytes 64 through 4095 untouched and
+must not use the page contents as input.
+
+The TSM must make the output visible to the OS/VMM before returning
+success. The OS/VMM must order its reads after that return and finish
+reading the output before the next RUN or unregistration on this hart
+for this TSM instance. No atomic 64-byte access is required.
+
+[[covh-run-interrupt]]
+===== INTERRUPT exit
+
+The TSM leaves the interrupt pending. The OS/VMM identifies it through
+the hart's interrupt sources. No reply is required.
+
+[[covh-run-wfi]]
+===== WFI exit
+
+When `TRAP_WFI` is set, the TSM must request interception of VS-mode
+WFI. The instruction can still complete without trapping. If a VS-mode
+WFI traps to the TSM with `TRAP_WFI` set, the TSM must advance the guest
+PC past the instruction and report a `WFI` exit. The TSM must not
+report this exit in any other case. A VU-mode WFI follows the normal
+exception path regardless of `TRAP_WFI`.
+
+[#table_covh_run_wfi_fields]
+.WFI exit (`struct covh_exit_wfi`)
+[cols="^2,3,^2,9",options="header"]
+|===
+| Offset | Field | Size | Description
+| 0x00 | `wake_time` | 8 | Absolute VS timer deadline in OS/VMM `time` ticks, adjusted for `htimedelta`.
+| 0x08 | Reserved | 56 | Must be zero.
+|===
+
+If the VS timer interrupt is disabled or no deadline is available,
+the TSM must set `wake_time` to all ones. Other events can wake the
+vCPU earlier. No reply is required.
+
+[[covh-run-sbi]]
+===== SBI exit
+
+The OS/VMM uses `eid` and `fid` to identify the guest call and
+interpret its arguments.
+
+[#table_covh_run_sbi_fields]
+.SBI exit (`struct covh_exit_sbi`)
+[cols="^2,3,^2,9",options="header"]
+|===
+| Offset | Field | Size | Description
+| 0x00 | `eid` | 8 | Guest SBI extension ID.
+| 0x08 | `fid` | 8 | Guest SBI function ID.
+| 0x10 | `args` | 48 | Six 64-bit words corresponding to guest registers `a0` through `a5`, in order.
+|===
+
+The TSM must report only the arguments defined for the OS/VMM by the
+identified function and zero all other words in `args`. For HSM Hart
+Start, the TSM reports only the target hart ID. For HSM Hart Stop,
+it clears all six words. For COVG requests to add or remove an MMIO
+region or to share or unshare memory, it reports only the starting GPA
+and the length in bytes.
+
+*Completion.* For HSM Hart Stop and SRST System Reset (reset type
+Shutdown), the TSM must report an `SBI` exit only after accepting the
+request. No reply is required. If the TSM rejects the request, it must
+return the SBI error to the TVM without reporting an `SBI` exit.
+
+For all other `SBI` exits, the OS/VMM must set `COMPLETE` on the next
+RUN of this vCPU and supply the following reply:
+
+* For a forwarded guest call, `reply_0` holds the SBI error in two's
+complement and `reply_1` holds the return value, or zero if unused.
+* For <<sbi_covg_share_memory_region,COVG Share Memory Region>>, the
+reply depends on `COVE_TSM_CAP_MEMORY_ALLOCATION`.
+* For other COVG notifications, both reply words must be zero.
+
+The TSM must validate the reply against the pending call and advance
+past the guest ECALL before re-entry. A notification acknowledgment
+must not change the guest result determined by the TSM.
+
+[[covh-run-mmio]]
+===== MMIO exit
+
+The TSM reports an access that requires OS/VMM emulation. The access
+must lie entirely within a registered MMIO region.
+
+[#table_covh_run_mmio_fields]
+.MMIO exit (`struct covh_exit_mmio`)
+[cols="^2,3,^2,9",options="header"]
+|===
+| Offset | Field | Size | Description
+| 0x00 | `gpa` | 8 | Full guest physical address of the access.
+| 0x08 | `len` | 8 | Access size in bytes: 1, 2, 4 or 8.
+| 0x10 | `flags` | 8 | Bit 0 is zero for a read and one for a write. All other bits are reserved.
+| 0x18 | `data` | 8 | Low `len` bytes of the store value for a write; zero for a read.
+| 0x20 | Reserved | 32 | Must be zero.
+|===
+
+*Completion.* The OS/VMM must set `COMPLETE` on the next RUN of this
+vCPU. For a read, it returns the low `len` bytes in `reply_0` and zero
+in `reply_1`. For a write, it sets both reply words to zero. Bits above
+the access width must be zero in both directions. For a read, the TSM
+applies the load's extension rule and updates the destination register.
+For either access, the TSM advances the guest PC once on completion.
+
+[[covh-run-page-fault]]
+===== PAGE_FAULT exit
+
+The OS/VMM must resolve the fault before retrying the access
+(see <<guest-page-fault-reporting>>).
+
+[#table_covh_run_page_fault_fields]
+.PAGE_FAULT exit (`struct covh_exit_page_fault`)
+[cols="^2,3,^2,9",options="header"]
+|===
+| Offset | Field | Size | Description
+| 0x00 | `gpa` | 8 | Base address of the faulting 4 KiB guest physical page.
+| 0x08 | `access` | 8 | 0 for read, 1 for write, 2 for instruction fetch. All other values are reserved.
+| 0x10 | Reserved | 48 | Must be zero.
+|===
+
+The OS/VMM supplies the mapping using a COVH function such as
+`sbi_covh_add_tvm_zero_pages()` or `sbi_covh_add_tvm_shared_pages()`.
+No reply is required. On the next RUN, the TSM retries the faulting
+instruction without advancing the guest PC.
+
+[[covh-run-fatal]]
+===== FATAL exit
+
+If execution cannot continue after acceptance, the TSM must report
+`FATAL` and reject further RUN calls for this vCPU. The OS/VMM must
+not replay the inputs.
+
+==== RUN return values
+
+Only a rejected RUN returns an SBI error. The OS/VMM must ignore
+`sbiret.value` and the page contents on error. The guest SBI result
+supplied in a reply is independent of the status of RUN itself.
 
 [#table_sbi_covh_run_tvm_vcpu_errors]
-.COVE Host Run TVM vCPU Errors
-[cols="2,3", width=90%, align="center", options="header"]
+.COVE Host Run TVM vCPU results
+[cols="2,5",options="header"]
 |===
-| Error code            | Description
-| SBI_SUCCESS       | The TVM exited, and sbiret.value contains 0 if the
-                          interrupt or exception is resumable. The host can
-                          examine `scause` to determine details.
-| SBI_ERR_INVALID_PARAM | `tvm_guest_id` or `tvm_vcpu_id` were invalid, or the
-                          TVM wasn't in `TVM_RUNNABLE` state.
-| SBI_ERR_FAILED        | The operation failed for unknown reasons.
+| `sbiret.error` | Condition
+| SBI_SUCCESS | The call completed with the exit reason in `sbiret.value`.
+| SBI_ERR_INVALID_PARAM | Invalid TVM or vCPU ID, flags, reply or interrupt identity.
+| SBI_ERR_DENIED | The TVM has not authorized the interrupt.
+| SBI_ERR_INVALID_STATE | No RUN page is registered, the page is busy, the vCPU cannot run, or a required IMSIC binding is missing.
+| SBI_ERR_FAILED | The request could not be accepted for another reason.
 |===
-
-The TSM updates the host's `scause` CSR. The host should use the `scause` field
-to determine whether the exit was caused by an interrupt or exception, and then
-use the additional information in the NACL shared memory region to determine
-further course of action (if sbiret.value is 0).
-
-For guest page faults, the TSM must follow the address reporting
-rules in <<guest-page-fault-reporting>>.
-
-The TSM sets the most significant bit in `scause` to indicate that the exit was
-caused by an interrupt, and if this bit is clear, the implication is that the
-exit was caused by an exception. The remaining bits are specific information
-about the interrupt or exception, and the specific reason can be determined
-using the enumeration detailed below.
-
-[source, C]
--------
-enum tvm_interrupt_exit {
-    /* Refer to the privileged spec for details. */
-    USER_SOFT = 0,
-    SUPERVISOR_SOFT = 1,
-    VIRTUAL_SUPERVISOR_SOFT = 2,
-    MACHINE_SOFT = 3,
-    USER_TIMER = 4,
-    SUPERVISOR_TIMER = 5,
-    VIRTUAL_SUPERVISOR_TIMER = 6,
-    MACHINE_TIMER = 7,
-    USER_EXTERNAL = 8,
-    SUPERVISOR_EXTERNAL = 9,
-    VIRTUAL_SUPERVISOR_EXTERNAL = 10,
-    MACHINE_EXTERNAL = 11,
-    SUPERVISOR_GUEST_EXTERNAl = 12,
-};
--------
-
-[source, C]
--------
-enum Exception {
-    /* Refer to the privileged spec for details. */
-    INSTRUCTION_MISALIGNED = 0,
-    INSTRUCTION_FAULT = 1,
-    ILLEGAL_INSTRUCTION = 2,
-    BREAKPOINT = 3,
-    LOAD_MISALIGNED = 4,
-    LOAD_FAULT = 5,
-    STORE_MISALIGNED = 6,
-    STORE_FAULT = 7,
-    USER_ENVCALL = 8,
-    SUPERVISOR_ENVCALL = 9,
-    /*
-     * The TVM made an ECALL request directed at the host. i
-     * The host should examine GPRs A0-A7
-     * in the NACL shared memory area to process the ECALL.
-    */
-    VIRTUAL_SUPERVISOR_ENV_CALL = 10,
-    /* Refer to the privileged spec for details. */
-    MACHINE_ENVCALL = 11,
-    INSTRUCTION_PAGE_FAULT = 12,
-    LOAD_PAGE_FAULT = 13,
-    STORE_PAGE_FAULT = 15,
-    GUEST_INSTRUCTION_PAGE_FAULT = 20,
-    /*
-     * The TVM encountered a load fault in a confidential, MMIO, or shared
-     * memory region. The host should determine the fault address by retrieving
-     * the `htval` and `stval` CSRs and combining them as follows:
-     * "(htval << 2) | (stval & 0x3)". The fault address can then be used to
-     * determine the type of memory region, and making the appropriate call
-     * (example: sbi_covh_add_tvm_zero_pages() to add a demand-zero confidential
-     * page if applicable), and then calling sbi_covh_run_tvm_vcpu() to resume
-     * execution at the following instruction.
-     */
-    GUEST_LOAD_PAGE_FAULT = 21,
-    /*
-     * The TVM executed an instruction that caused an exit.
-     * The host should decode the instruction by examining `htinst` CSR and
-     * determine the further course of action, and then calling
-     * sbi_covh_run_tvm_vcpu() if appropriate to resume execution at the
-     * following instruction.
-     */
-    VIRTUAL_INSTRUCTION = 22,
-    /*
-     * The TVM encountered a store fault in a confidential, MMIO, or shared
-     * memory region. The host should determine the fault address by retrieving
-     * the `htval` and `stval` CSRs and combining them as follows:
-     * "(htval << 2) | (stval & 0x3)". The fault address can then be
-     * used to determine the type of memory region, and making the appropriate
-     * call (example: sbi_covh_add_tvm_zero_pages() to add a demand-zero
-     * confidential page if applicable), and then calling
-     * `sbi_covh_run_tvm_vcpu()` to resume execution at the following
-     * instruction.
-     */
-    GUEST_STORE_PAGE_FAULT = 23,
-};
--------
 
 [#sbi_covh_tvm_fence]
 === Function: COVE Host Initiate TVM Fence (FID #16)
@@ -1834,8 +1789,9 @@ ignore `resumable_fids`.
 management functions. For each <<cove-fid,function number>> `i` from
 0 through 1023, excluding the SDID, bit `i % 64` of
 `resumable_fids[i / 64]` indicates support. Bits 0 (Get TSM Info),
-15 (Run TVM vCPU), 20 through 22 (resume controls) and all unassigned
-bits must be zero.
+15 (Run TVM vCPU), 20 through 22 (resume controls), 30 and 31
+(RUN page registration and unregistration), and all unassigned bits
+must be zero.
 
 The TSM may advertise a function only if its specification defines
 suspension, resumption and cancellation and the TSM implements all
@@ -2027,6 +1983,54 @@ the operation ends and the TSM must leave the affected resources in
 a consistent state. Cancellation need not undo committed effects
 unless the original function requires it. For return values, see
 <<covh-results>>.
+
+[#sbi_covh_register_run_page]
+=== Function: COVE Host Register RUN Page (FID #30)
+[source, C]
+-----
+struct sbiret sbi_covh_register_run_page(unsigned long run_page_pa);
+-----
+
+Registers one 4 KiB output page for the calling hart and target TSM
+instance. The OS/VMM can reuse the page across TVMs and vCPUs.
+
+`run_page_pa` must be a 4 KiB-aligned host physical address in
+non-confidential normal memory. The OS/VMM retains access. The OS/VMM
+and TSM must have coherent access with compatible memory attributes.
+
+The implementation must prevent registration of the same physical page
+for another hart or TSM instance, conversion to confidential memory,
+and assignment to a TVM until unregistration completes. Before returning
+success, it must validate the entire page and establish and synchronize
+the permissions needed for TSM writes. In DM1, the RDSM manages any
+required domain permission changes.
+
+[#sbi_covh_unregister_run_page]
+=== Function: COVE Host Unregister RUN Page (FID #31)
+[source, C]
+-----
+struct sbiret sbi_covh_unregister_run_page(void);
+-----
+
+Removes the calling hart's registration for the target TSM instance.
+The implementation must reject unregistration while the page is in
+use. Before returning success, it must prevent further accesses through
+this registration, complete outstanding accesses and synchronize the
+revocation of any permissions granted solely for this registration.
+The OS/VMM can then reuse the page immediately.
+
+Both functions return zero in `sbiret.value` on success. Failure leaves
+the registration and access permissions unchanged.
+
+.RUN page registration and unregistration results
+[cols="2,5",options="header"]
+|===
+| `sbiret.error` | Condition
+| SBI_SUCCESS | The requested change completed.
+| SBI_ERR_INVALID_ADDRESS | Register: the address is misaligned or the page is unavailable, including when registered for another hart or TSM instance.
+| SBI_ERR_INVALID_STATE | Register: a page is already registered for this hart and TSM. Unregister: the registration is absent or in use.
+| SBI_ERR_FAILED | The requested change could not be completed for another reason.
+|===
 
 == COVE Interrupt Extension (EID #0x434F5649 "COVI")
 The CoVE Interrupt extension supplements the CoVE Host extension with
@@ -2377,9 +2381,9 @@ The COVE Guest extension supplements the COVE Host extension, and allows TVMs
 to communicate with the TSM for the supervisor domain the guest was instantiated
 within.
 A typical use case for this extension is to relay information to the host.
-COVE-Guest calls cause a trap to the TSM. TSM should do any processing required
-and then must forward the ECALL to the host with `scause` set to ECALL, `a7` set
-to EID, `a6` set to FID (see <<cove-fid>>), `a0`-`a5` set to ECALL args.
+COVE-Guest calls trap to the TSM. After processing the request, the TSM
+reports calls requiring OS/VMM action as <<covh-run-sbi,SBI exits>>.
+The reported FID follows <<cove-fid>>.
 
 [#sbi_covg_add_mmio_region]
 === Function: COVE Guest Add MMIO Region (FID #0)
@@ -2442,24 +2446,28 @@ resume of execution.
 struct sbiret sbi_covg_share_memory_region(unsigned long tvm_gpa_addr,
                                                 unsigned long region_len);
 -------
-Initiates the assignment-change of TVM's guest physical address space starting at
-`tvm_gpa_addr` from confidential to non-confidential/shared memory. The
-requested range must lie within an existing region of confidential address
-space, and may or may not be populated. This ECALL results in an exit to the TSM
-which enforces the security properties on the mapping and exits to the VMM
-host. The host then removes any confidential pages already populated in the
-region and inserts non-confidential pages on page-faults.
+Requests that the TSM change a confidential GPA range to shared memory.
+The range must lie within an existing confidential memory region.
+It need not be populated. The TSM reports an
+<<covh-run-sbi,SBI exit>> with `tvm_gpa_addr` and `region_len` as the
+only arguments (see <<table_covh_run_sbi_fields>>).
 
-The calling TVM vCPU is considered blocked until the assignment-change is
-completed. Attempts to run it with `sbi_covh_run_tvm_vcpu()` will fail. Any
-guest page faults taken by other TVM vCPUs in the invalidated pages continue to
-be reported to the host.
+The OS/VMM must set `COMPLETE` on the next RUN of this vCPU. The reply
+depends on `COVE_TSM_CAP_MEMORY_ALLOCATION` (bit 5) reported by
+<<sbi_covh_get_tsm_info,Get TSM Info>> for this TSM instance:
 
-In CoVE implementations that do not support dynamic page conversion between
-confidential and non-confidential memory, the TSM reflects this call to the
-OS/VMM, which then allocates contiguous non-confidential pages and returns the
-host physical address of the first page to the TSM. The TSM maps the
-non-confidential pages to the TVM's address space.
+* *Bit 5 set (dynamic allocation).* The OS/VMM removes any old mappings
+and sets both reply words to zero. The TSM must reject RUN for the
+calling vCPU until removal is complete. The OS/VMM supplies shared
+pages on subsequent page faults. Other vCPUs can still report faults
+in the affected range.
+* *Bit 5 clear (static allocation).* The OS/VMM allocates contiguous
+non-confidential pages and supplies `SBI_SUCCESS` in `reply_0` and the
+first page's host physical address in `reply_1`. The TSM must validate
+the range before accepting the reply and map the pages without
+disclosing the host physical address to the TVM. On allocation failure,
+the OS/VMM supplies `SBI_ERR_FAILED` in `reply_0` and zero in `reply_1`.
+In this case the TSM returns `SBI_ERR_FAILED` to the TVM.
 
 In systems with fragmented memory and lack of dynamic page conversion,
 the OS/VMM may fail allocating a single large physical memory region that
@@ -2503,11 +2511,10 @@ host then removes
 any non-confidential pages already populated in the region and inserts
 confidential pages on page-faults.
 
-The calling TVM vCPU is considered blocked until the assignment-change is
-completed. Attempts to run it
-with `sbi_covh_run_tvm_vcpu()` will fail. Any guest page faults taken by other
-TVM vCPUs in the
-invalidated pages continue to be reported to the host.
+The TSM must reject RUN for the calling vCPU until the OS/VMM has
+removed the old mappings. The OS/VMM then acknowledges the request
+with `COMPLETE` and both reply words zero. Faults on other vCPUs in
+the affected range continue to be reported to the OS/VMM.
 
 Both `tvm_gpa_addr` and `region_len` must be 4 KiB-aligned.
 
@@ -2975,13 +2982,8 @@ this structure. Note that a virtual hart context structure may consist of
 more than one 4 KiB page. The number of pages are enumerated via the tsm_info
 call.
 
-| <<sbi_covh_run_tvm_vcpu, sbi_covh_run_tvm_vcpu>> | Enter or resume a TVM
-virtual hart (on any physical hart). A resume operation is performed via a
-flag passed to this operation. This operation activates a virtual-hart on a
-physical hart, and may be performed only on a TVM virtual hart structure
-that is assigned to the TVM and one that is not already active. The TSM
-verifies if the operation is performed in the right state for that
-virtual hart.
+| <<sbi_covh_run_tvm_vcpu, sbi_covh_run_tvm_vcpu>> | Run a vCPU and report
+the exit reason and any associated data on the calling hart.
 
 | <<sbi_covh_tvm_fence, sbi_covh_tvm_fence>> | Initiates a TLB invalidation
 sequence for all pages that have been invalidated in the given guest physical
@@ -3020,6 +3022,8 @@ removable region of the guest's physical address space.
 disable suspension for advertised COVH functions of the target TSM instance.
 | <<sbi_covh_resume,sbi_covh_resume>> | Continue a suspended operation.
 | <<sbi_covh_cancel,sbi_covh_cancel>> | Cancel a suspended operation.
+| <<sbi_covh_register_run_page,sbi_covh_register_run_page>> | Register a RUN page on the calling hart.
+| <<sbi_covh_unregister_run_page,sbi_covh_unregister_run_page>> | Release the calling hart's RUN page.
 
 | sbi_covh_page_relocate                     | Relocate a page for an
 existing mapping for a TVM page. This operation allows the VMM to reassign
