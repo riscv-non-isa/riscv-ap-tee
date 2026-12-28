@@ -121,8 +121,9 @@ For Supervisor Domain memory isolation, the Smmpt extension may be used for
 deployment scenarios where the TSM is at the same privilege level as the VMM.
 The TEEI operations for memory management are described in detail below.
 
-* Context switching of the hart supervisor domain id and MPT on TEECALL/TEERET
-synchronous transitions or asynchronous transitions (due to interrupts).
+* Switching the hart's supervisor domain ID and MPT when control passes
+between the hosting and confidential supervisor domains, whether
+synchronously or in response to an interrupt.
 
 * A machine agnostic ABI as part of the TEEI, to allow lower privileged
 software to interact with the TSM-driver in an OS and platform agnostic manner.
@@ -148,12 +149,11 @@ data. It must be access-controlled from all software outside the TCB (e.g.,
 using Smmpt or PMP), and may be additionally protected against physical access
 with help of cryptographic mechanisms.
 
-Access to the TSM-memory-region and execution of code from the
-TSM-memory-region (for the TSM ABIs) is enforced in hardware via the maintenance
-of the execution context (ASID, VMID and SDID) maintained per hart. This context
-is enabled per-hart via the TEECALL interface to context switch into the
-confidential supervisor domain context via the TSM-driver and disabled
-via the TEERET interface to context restore to the hosting supervisor domain.
+Hardware controls access to the TSM-memory-region using the hart's
+execution context (ASID, VMID and SDID). In DM1, the TSM-driver
+activates the confidential supervisor domain at <<dm1-tsm-enter,TSM-enter>>
+and restores the hosting supervisor domain before returning a result
+to the OS/VMM (see <<dm1-tsm-exit,TSM-exit>>).
 Access to TEE-assigned memory is allowed for the hart when access is
 permitted as per the active permissions enforced by the memory management unit
 (MMU) for the supervisor domain active on the hart (enforced through Sv and

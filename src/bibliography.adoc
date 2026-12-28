@@ -84,3 +84,6 @@ https://TEE.fail
 
 * [[[ROWHAMMER,28]]] Row Hammer
 https://en.wikipedia.org/wiki/Row_hammer
+
+* [[[SSTC,29]]] RISC-V Sstc Extension for Supervisor-mode Timer Interrupts, Version 1.0
+https://docs.riscv.org/reference/isa/v20250508/priv/sstc.html

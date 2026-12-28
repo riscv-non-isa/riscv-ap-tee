@@ -1,0 +1,48 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1060" height="538" viewBox="210 0 1060 538"
+     role="img" aria-labelledby="title desc">
+  <title id="title">A resumable COVH operation in DM1</title>
+  <desc id="desc">Ready establishes where the TSM receives its first request
+    on this hart. A resumable management call starts an operation.
+    A final result ends the operation. An incomplete result
+    suspends it until the OS/VMM resumes or cancels it. Cancellation cannot
+    suspend. Arrows show accepted calls only.</desc>
+  <rect x="210" width="1060" height="538" fill="white"/>
+  <circle cx="249" cy="56" r="9" fill="#24333d"/>
+  <g fill="#f1f4f6" stroke="#73838c" stroke-width="2">
+    <rect x="498" y="20" width="226" height="72" rx="7"/>
+    <rect x="498" y="208" width="226" height="72" rx="7"/>
+    <rect x="1024" y="208" width="226" height="72" rx="7"/>
+    <rect x="498" y="444" width="226" height="72" rx="7"/>
+    <rect x="1024" y="444" width="226" height="72" rx="7"/>
+  </g>
+  <g fill="none" stroke="#24333d" stroke-width="2.3" stroke-linecap="round" stroke-linejoin="round">
+    <path d="M258 56 H492 M484 48 L492 56 L484 64"/>
+    <path d="M611 98 V202 M603 194 L611 202 L619 194"/>
+    <path d="M730 244 H1018 M1010 236 L1018 244 L1010 252"/>
+    <path d="M552 286 V438 M544 430 L552 438 L560 430"/>
+    <path d="M670 438 V286 M662 294 L670 286 L678 294"/>
+    <path d="M730 480 H1018 M1010 472 L1018 480 L1010 488"/>
+    <path d="M1137 438 V286 M1129 294 L1137 286 L1145 294"/>
+  </g>
+  <g font-family="Arial, Helvetica, sans-serif" text-anchor="middle" fill="#181818">
+    <g font-size="25">
+      <text x="611" y="65">Ready</text>
+      <text x="611" y="253">Active</text>
+      <text x="1137" y="253">Done</text>
+      <text x="611" y="489">Suspended</text>
+      <text x="1137" y="489">Cancelling</text>
+    </g>
+    <g font-size="20">
+      <text x="375" y="41">sbi_covt_ready()</text>
+      <text x="633" y="157" text-anchor="start">Resumable COVH call</text>
+      <text x="874" y="229">sbi_covt_return()</text>
+      <text x="874" y="273">Final result</text>
+      <text x="530" y="354" text-anchor="end">sbi_covt_return()</text>
+      <text x="530" y="384" text-anchor="end">SBI_ERR_INCOMPLETE, token</text>
+      <text x="692" y="369" text-anchor="start">sbi_covh_resume(token)</text>
+      <text x="874" y="465">sbi_covh_cancel(token)</text>
+      <text x="1115" y="354" text-anchor="end">sbi_covt_return()</text>
+      <text x="1115" y="384" text-anchor="end">Final result</text>
+    </g>
+  </g>
+</svg>

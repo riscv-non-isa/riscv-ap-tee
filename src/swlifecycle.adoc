@@ -75,8 +75,8 @@ not be assigned to a non-confidential VM or another TVM. The pages may be lazily
 added to the TVM subsequent to the TVM execution using the
 `sbi_covh_add_tvm_zero_pages()`.
 
-Lastly, the VMM can assign memory to the TVM to hold virtual hart state in
-`sbi_covh_create_tvm_vcpu()` TEECALL. Before the VMM can start
+Lastly, the VMM can assign memory to the TVM to hold virtual hart state by
+calling `sbi_covh_create_tvm_vcpu()`. Before the VMM can start
 executing the TVM virtual harts, the VMM must finalize the initial
 measurement of the TVM via `sbi_covh_finalize_tvm()`. The TSM prevents any
 TVM virtual harts from being entered until the TVM initialization is
@@ -105,11 +105,13 @@ memory are deterministic and therefore meaningful for attestation.
 
 === TVM execution
 
-The VMM uses `sbi_covh_run_tvm_vcpu()` to (re)activate a virtual hart for a
-specific TVM (identified by the unique identifier). This TEECALL traps into
-the TSM-driver which affects the context switch to the TSM. The TSM then
-manages the activation of the virtual hart on the calling physical hart. During
-this activation the TCB's firmware can enforce that
+The VMM calls `sbi_covh_run_tvm_vcpu()` to run a TVM virtual hart on
+the calling physical hart. In DM1, the TSM-driver delivers the request
+via <<dm1-tsm-enter,TSM-enter>>. The TSM writes the exit information
+to the <<covh-run-output,RUN page>> before returning the exit reason
+through `sbi_covt_return()`.
+
+During activation the TCB's firmware can enforce that
 stale TLB entries that govern guest physical to host physical page access
 have been evicted across all hart TLBs. There may also be TLB flushes for
 the virtual-harts due to VS-stage translation changes (guest virtual to
@@ -377,7 +379,7 @@ TVM -> TSM: async trap (external interrupt)
 deactivate TVM
 activate TSM
 
-TSM -> VMM: ecall/mret (scause = interrupt)
+TSM -> VMM: RUN returns SBI_SUCCESS, INTERRUPT
 activate VMM
 deactivate TSM
 
@@ -527,11 +529,10 @@ delivered to the TVM without OS/VMM involvement while the TVM is running. This
 is done by delegating (hideleg[6] = 1) and enabling (hie.VSTIE = 1) VS-level
 timers at VS level.
 
-While the OS/VMM should still be able to read a TVM's vstimecmp (for scheduling
-purposes), it must not be able to overwrite it. To support this the TSM and
-TSM-driver must leave the vstimecmp CSR intact when context-switching back
-to the OS/VMM, but must always restore the vstimecmp CSR from saved state
-when resuming.
+For scheduling after a <<covh-run-output,WFI exit>>, the OS/VMM uses
+`wake_time`. The TSM must save the vCPU's VS timer state in confidential
+memory on exit and restore it from that state on entry. It must not
+use the OS/VMM's copy of `vstimecmp` as the vCPU's timer state.
 
 ==== TVM external interrupts
 
@@ -712,7 +713,8 @@ interrupt vector.
 *sbi_covi_inject_tvm_cpu*
 
 The OS/VMM can use this ABI to inject an interrupt into a TVM's vCPU on systems
-supporting AIA. On systems that do not support AIA, it should present the interrupts
+supporting AIA. It can also request injection when entering a bound vCPU
+(see <<sbi_covh_run_tvm_vcpu>>). On systems without AIA, it should present interrupts
 via HVIP when resuming the vCPU execution via `sbi_covh_run_tvm_vcpu()`.
 In both cases, the TSM updates the interrupt state of the targeted virtual hart after
 filtering triggered interrupts using the TVM's allow-list. The TSM may also enforce

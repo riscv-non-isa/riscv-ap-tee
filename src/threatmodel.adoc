@@ -359,11 +359,10 @@ causing invalid execution of TVM workload.
 6+^| **Mitigations**
 6+a| The RDSM must prevent untrusted host software from accessing confidential
      cpu state by using RISC-V privileged ISA privilege levels (M, S, HS, U). +
-     The host must be able to read a TVM's vstimecmp (for scheduling
-     purposes), however it must not be able to overwrite it. The RDSM and TSM
-     must restore the vstimecmp CSR intact when context-switching to the host,
-     and must always restore the vstimecmp CSR from TVM saved state in
-     confidential memory when resuming the TVM.
+     The TSM must preserve VS timer state in confidential memory across
+     TVM exits. The OS/VMM receives a scheduling deadline on a WFI exit
+     (see <<covh-run-output>>) but cannot set the TVM's timer by modifying
+     the RUN page or the OS/VMM's timer registers.
 |===
 
 ==== CoVE-T010 - Malicious read of confidential memory via host devices
