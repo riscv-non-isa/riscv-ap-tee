@@ -279,9 +279,9 @@ when it has the read permission.
 | *CSRs*     | *TSM* | *Host* | *Purpose*
 | htinst     |  W    |  R     | TSM writes the faulting instruction into htinst
                                 to allow the host to emulate the MMIO.
-| htval      |  W    |  R     | In case of a guest page-fault, TSM writes the
-                                guest's physical address that faulted into
-                                htval CSR.
+| htval      |  W    |  R     | Guest physical address bits used to report
+                                a guest page fault (see
+                                <<guest-page-fault-reporting>>).
 | htimedelta |  W    |  R     | TSM writes the guest htimedelta in this CSR.
                                 This is to allow a host to schedule an internal
                                 software timer for the guest to keep the timer
@@ -370,6 +370,21 @@ CSR. The host can then examine the NACL shared memory if needed to determine
 further course of action. This may involve servicing exits caused by TVM-ECALLs
 that require host action (like adding MMIO region or share memory with the host)
 , TVM page-faults, virtual instructions, etc.
+
+[[guest-page-fault-reporting]]
+===== Reporting guest page faults
+In all deployment models, the TSM must report the guest physical
+address (GPA) such that `(htval << 2) | (stval & 0x3)` equals the
+GPA specified below.
+
+If the OS/VMM must emulate an access to a registered MMIO region,
+the TSM must report the full faulting GPA, including the page offset.
+
+For all other guest page faults, the TSM must report the base GPA of
+the 4 KiB page containing the faulting address. It must clear bits
+9:0 of the reported `htval` and bits 11:0 of the reported `stval`.
+No exit field, alone or in combination with other exit fields, may
+disclose the offset within that page.
 
 ===== Mapping confidential demand-zero pages and non-confidential shared pages
 The host can handle TVM page-faults by determining whether it was caused by
@@ -747,8 +762,8 @@ Reads the current TSM state, its configuration, and supported features. The
 information returned by the call is intended to be used by the VMM to configure
 parameters for other TVM-related calls.
 
-`tsm_info_address` must be the 4B-aligned physical memory address to which the
-TSM will write the content of the `tsm_info` struct.
+`tsm_info_address` must be the 4B-aligned physical address of the output
+buffer for the `tsm_info` struct.
 `tsm_info_len` should be the size of the `tsm_info` struct below.
 The entire buffer must reside in a physical memory region that the OS/VMM and
 TSM can access.
@@ -1454,6 +1469,9 @@ The TSM updates the host's `scause` CSR. The host should use the `scause` field
 to determine whether the exit was caused by an interrupt or exception, and then
 use the additional information in the NACL shared memory region to determine
 further course of action (if sbiret.value is 0).
+
+For guest page faults, the TSM must follow the address reporting
+rules in <<guest-page-fault-reporting>>.
 
 The TSM sets the most significant bit in `scause` to indicate that the exit was
 caused by an interrupt, and if this bit is clear, the implication is that the
